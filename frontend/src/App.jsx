@@ -3,7 +3,7 @@ import { Snackbar, Alert } from '@mui/material';
 import { applyNodeChanges, applyEdgeChanges } from '@xyflow/react';
 import { buildStandaloneSvg } from './exportSvg';
 import AppLayout from './AppLayout';
-import { NO_LICENSE } from './components/MenuBoxes/FileMenuBox';
+import { NO_LICENSE, NO_CREATOR } from './components/MenuBoxes/FileMenuBox';
 import { RAINBOW_16, resolveGroupColor } from './colorUtils';
 import {
   computeCollapsedView,
@@ -1525,7 +1525,7 @@ export default function App() {
   // notes, creator and license to blank every time the user switched menus.
   const [fileName, setFileName] = useState('model.xml');
   const [modelNotes, setModelNotes] = useState('');
-  const [creator, setCreator] = useState('');
+  const [creator, setCreator] = useState(NO_CREATOR);
   const [license, setLicense] = useState(NO_LICENSE);
   const [modified, setModified] = useState('');
   // Preserved across saves (not user-editable -- see FileMenuBox's own

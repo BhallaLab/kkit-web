@@ -2099,15 +2099,18 @@ def save_sbml():
 
 _RUN_SETTINGS_RE = re.compile(r'<kkit:runSettings\b[^>]*\bruntime="([^"]*)"[^>]*\bplotDt="([^"]*)"')
 _MODEL_META_RE = re.compile(
-    r'<kkit:modelMeta\b[^>]*\bcreator="([^"]*)"'
-    # license is optional here -- not because a current save can ever omit
-    # it (the frontend always sends a real string, even for "no license
-    # chosen"; see FileMenuBox's own NO_LICENSE), but so a file saved by
-    # an older version of this app (back when an empty license string got
-    # silently dropped by libsbml's own annotation-string parser, taking
-    # creator/modified down with it since this whole match would
-    # otherwise fail) still recovers its real creator/modified instead of
-    # losing all three fields over one legacy-missing attribute.
+    r'<kkit:modelMeta\b'
+    # creator/license are both optional here -- not because a current
+    # save can ever omit either (the frontend always sends a real
+    # string for both, even for "unknown creator"/"no license chosen";
+    # see FileMenuBox's own NO_CREATOR/NO_LICENSE), but so a file saved
+    # by an older version of this app (back when an empty creator or
+    # license string got silently dropped by libsbml's own annotation-
+    # string parser, taking the other two attributes down with it since
+    # this whole match would otherwise fail) still recovers whatever it
+    # can instead of losing all three fields over one legacy-missing
+    # attribute.
+    r'(?:[^>]*\bcreator="([^"]*)")?'
     r'(?:[^>]*\blicense="([^"]*)")?'
     r'[^>]*\bmodified="([^"]*)"'
 )
@@ -2142,11 +2145,12 @@ def load_sbml():
         m = _MODEL_META_RE.search(annotation)
         if m:
             model_meta = {
-                "creator": html.unescape(m.group(1)),
-                # '' here (never present at all, or the pre-fix empty-
-                # string case) -- the frontend's own `|| NO_LICENSE` on
-                # load falls back to "None specified" exactly like it
-                # does for a missing modelMeta tag entirely.
+                # '' for either (never present at all, or the pre-fix
+                # empty-string case) -- the frontend's own
+                # `|| NO_CREATOR`/`|| NO_LICENSE` on load falls back to
+                # "Unknown"/"None specified" exactly like it does for a
+                # missing modelMeta tag entirely.
+                "creator": html.unescape(m.group(1)) if m.group(1) else "",
                 "license": html.unescape(m.group(2)) if m.group(2) else "",
                 "modified": html.unescape(m.group(3)),
             }

@@ -28,6 +28,12 @@ const API_BASE = `http://${window.location.hostname}:5001`;
 export const NO_LICENSE = 'None specified';
 const LICENSE_OPTIONS = [NO_LICENSE, 'CC BY', 'CC BY-SA', 'GPLv3', 'None'];
 
+// Same libsbml empty-attribute-drop issue as NO_LICENSE above, for the
+// free-text creator field -- saved/defaulted to this literal string
+// instead of '' so an unfilled creator can never again take modified
+// (and, before the license fix, license) down with it on reload.
+export const NO_CREATOR = 'Unknown';
+
 // Order/labels match the File menu's own read-only model-info line.
 // Computed directly from the live flowGraph (the same node list the canvas
 // itself renders, keyed by the exact node "type" strings build_graph/
@@ -133,7 +139,7 @@ export default function FileMenuBox({
           // in the format at all, so those three always reset the same
           // way loading an SBML file with none of its own would.
           setModelNotes(res.notes || '');
-          setCreator('');
+          setCreator(NO_CREATOR);
           setLicense(NO_LICENSE);
           setModified('');
           setCreated('');
@@ -169,7 +175,10 @@ export default function FileMenuBox({
         collapsed: collapsedMap,
         runtime,
         plotDt,
-        creator,
+        // Guards the case the user manually clears the field back to ''
+        // (state otherwise always starts/resets at NO_CREATOR) -- same
+        // empty-attribute-drop reason as license's own fallback below.
+        creator: creator || NO_CREATOR,
         license,
         modified: nowIso,
         created: createdIso,
@@ -237,7 +246,7 @@ export default function FileMenuBox({
           // resets them from this file, one way or the other, rather than
           // ever leaving a previous file's values showing against a new
           // one that simply never had them.
-          setCreator(res.modelMeta?.creator || '');
+          setCreator(res.modelMeta?.creator || NO_CREATOR);
           setLicense(res.modelMeta?.license || NO_LICENSE);
           setModified(res.modelMeta?.modified || '');
           setCreated(res.created || '');
