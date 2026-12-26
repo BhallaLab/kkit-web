@@ -520,6 +520,7 @@ _KKIT_STIM_TAG_RE = re.compile(
     r'(?:[^>]*\bkind="([^"]*)")?'
     r'(?:[^>]*\bnumInputs="([^"]*)")?'
     r'(?:[^>]*\binputs="([^"]*)")?'
+    r'(?:[^>]*\bnotes="([^"]*)")?'
     r'[^>]*\bx="([^"]*)"[^>]*\by="([^"]*)"[^>]*>'
     r"(.*?)</kkit:stimulus>",
     re.DOTALL,
@@ -567,6 +568,7 @@ def _snapshot_stims(model_path):
             "kind": kind,
             "num_inputs": f.numVars,
             "inputs": _function_inputs(f),
+            "notes": info.notes if info else "",
         })
     return stims
 
@@ -618,6 +620,13 @@ def _inject_stim_annotations(content, model_path, stims):
             # both splits the same way, against the SAME live_by_path map
             # it already builds for the target.
             f'inputs="{html.escape(";".join("/".join(name_path(p, model_path)) for p in s["inputs"]))}" '
+            # A literal newline inside an attribute value is normalized to a
+            # plain space by any compliant XML parser (attribute-value
+            # normalization) -- including libsbml's own re-parse of this
+            # file on the next load -- so a multi-line note needs encoding
+            # as a numeric character reference (exempt from that
+            # normalization) rather than a literal "\n" to survive.
+            f'notes="{html.escape(s["notes"]).replace(chr(10), "&#10;")}" '
             f'x="{s["x"]}" y="{s["y"]}">'
             f'{html.escape(s["expr"])}</kkit:stimulus>'
             for s in by_species_id[sid_match.group(1)]
@@ -650,7 +659,7 @@ def _restore_stims(doc, model_path):
         if target_path is None:
             continue
         for m in _KKIT_STIM_TAG_RE.finditer(sp.getAnnotationString() or ""):
-            name, field, kind, num_inputs_str, inputs_str, x, y, expr = m.groups()
+            name, field, kind, num_inputs_str, inputs_str, notes, x, y, expr = m.groups()
             target = moose.element(target_path)
             container = target.path
             stim_name = _unique_name(container, name or "stim")
@@ -696,7 +705,8 @@ def _restore_stims(doc, model_path):
                 if slot < len(func.x):
                     moose.connect(moose.element(input_path), "nOut", func.x[slot], "input")
                 slot += 1
-            create_info(func.path, float(x), float(y), color="red")
+            create_info(func.path, float(x), float(y), color="red",
+                        notes=html.unescape(notes) if notes else "")
 
 
 _GROUP_BLOCK_RE = re.compile(r"<groups:group\b.*?</groups:group>", re.DOTALL)
