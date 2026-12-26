@@ -95,6 +95,8 @@ export default function FileMenuBox({
   setLicense,
   modified,
   setModified,
+  created,
+  setCreated,
 }) {
   const [svgFileName, setSvgFileName] = useState('layout.svg');
   const [pdfFileName, setPdfFileName] = useState('layout.pdf');
@@ -128,6 +130,7 @@ export default function FileMenuBox({
           setCreator('');
           setLicense(NO_LICENSE);
           setModified('');
+          setCreated('');
           onGraphLoaded(res);
         });
     };
@@ -146,6 +149,11 @@ export default function FileMenuBox({
   const handleSave = async () => {
     const name = withXmlExtension(fileName);
     const nowIso = new Date().toISOString();
+    // A brand-new model (never loaded from a file with its own creation
+    // date) is first "created" right now, on its first save -- any file
+    // that already has one keeps it unchanged on every later save (see
+    // handleLoadSbmlFile's own setCreated).
+    const createdIso = created || nowIso;
     const res = await fetch(`${API_BASE}/api/save_sbml`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -158,6 +166,7 @@ export default function FileMenuBox({
         creator,
         license: license === NO_LICENSE ? '' : license,
         modified: nowIso,
+        created: createdIso,
         sx,
         scaleIcons,
       }),
@@ -165,6 +174,7 @@ export default function FileMenuBox({
     if (res.error) return;
     setFileName(name);
     setModified(nowIso);
+    setCreated(createdIso);
     const blob = new Blob([res.sbml], { type: 'application/xml' });
 
     if (window.showSaveFilePicker) {
@@ -224,6 +234,7 @@ export default function FileMenuBox({
           setCreator(res.modelMeta?.creator || '');
           setLicense(res.modelMeta?.license || NO_LICENSE);
           setModified(res.modelMeta?.modified || '');
+          setCreated(res.created || '');
           onGraphLoaded(res);
         });
     };

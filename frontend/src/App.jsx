@@ -1528,6 +1528,11 @@ export default function App() {
   const [creator, setCreator] = useState('');
   const [license, setLicense] = useState(NO_LICENSE);
   const [modified, setModified] = useState('');
+  // Preserved across saves (not user-editable -- see FileMenuBox's own
+  // handleSave) purely so a file's genuine creation date survives
+  // round-trips instead of drifting to match whatever the latest
+  // modified timestamp is on every re-save.
+  const [created, setCreated] = useState('');
   // Which solver a Start click uses -- 'lsoda' (deterministic, Ksolve) or
   // 'gssa' (Gillespie's Stochastic Simulation Algorithm, Gsolve) -- see
   // sim_runner.py's build_solver.
@@ -4673,6 +4678,8 @@ export default function App() {
         setLicense={setLicense}
         modified={modified}
         setModified={setModified}
+        created={created}
+        setCreated={setCreated}
         solverMethod={solverMethod}
         setSolverMethod={setSolverMethod}
         overlayPlots={overlayPlots}

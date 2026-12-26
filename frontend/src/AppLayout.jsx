@@ -105,6 +105,8 @@ export default function AppLayout({
   setLicense,
   modified,
   setModified,
+  created,
+  setCreated,
   ...canvasProps
 }) {
   const menuComponents = {
@@ -133,6 +135,8 @@ export default function AppLayout({
         setLicense={setLicense}
         modified={modified}
         setModified={setModified}
+        created={created}
+        setCreated={setCreated}
       />
     ),
     Properties: (

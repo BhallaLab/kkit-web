@@ -2024,6 +2024,11 @@ def save_sbml():
     # rather than re-deriving it server-side, since there's no invariant
     # depending on it actually being accurate to the second.
     modified = body.get("modified", "")
+    # Unlike modified, created is never user-edited -- the frontend just
+    # echoes back whatever it read on load (or, for a brand-new model,
+    # today's date on its first save) so it stays fixed across re-saves.
+    # See FileMenuBox's own handleSave/handleLoadSbmlFile.
+    created = body.get("created", "")
     sx = body.get("sx")
     scale_icons = body.get("scaleIcons")
     stim_snapshot = _snapshot_stims(_current_model_path)
@@ -2074,6 +2079,13 @@ def save_sbml():
         _current_model_path, path,
         notes=_wrap_notes(notes) if notes else None,
         extra_annotation=f'<kkit:info xmlns:kkit="{_KKIT_NS}">{annotation}</kkit:info>' if annotation else None,
+        # Standard SBML ModelHistory, alongside (not instead of) the
+        # kkit:modelMeta annotation above -- so a file this app saves
+        # shows a creation/modification date to any SBML-aware tool, not
+        # just this app's own File menu.
+        created=created or modified or None,
+        modified=modified or created or None,
+        creator=creator or None,
     )
     with open(path) as f:
         content = f.read()
@@ -2104,10 +2116,15 @@ def load_sbml():
     run_settings = None
     model_meta = None
     layout_grid = None
+    created = ""
     doc = libsbml.readSBMLFromString(content)
     model = doc.getModel()
     if model is not None:
         notes = _unwrap_notes(model.getNotesString())
+        if model.isSetModelHistory():
+            history = model.getModelHistory()
+            if history.isSetCreatedDate():
+                created = history.getCreatedDate().getDateAsString()
         annotation = model.getAnnotationString() or ""
         m = _RUN_SETTINGS_RE.search(annotation)
         if m:
@@ -2140,6 +2157,7 @@ def load_sbml():
     result["runSettings"] = run_settings
     result["modelMeta"] = model_meta
     result["layoutGrid"] = layout_grid
+    result["created"] = created
     return jsonify(result)
 
 
