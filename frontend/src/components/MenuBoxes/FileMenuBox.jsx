@@ -19,7 +19,13 @@ const API_BASE = `http://${window.location.hostname}:5001`;
 // A real, saveable choice always overwrites this -- but until then, it
 // reads unambiguously as "we don't actually know," rather than silently
 // showing "CC BY" as if the user (or the file) had actually chosen it.
-export const NO_LICENSE = '(not set)';
+// Saved to the file as this literal string, not '' -- libsbml's own
+// annotation-string parser silently drops any XML attribute whose value
+// is the empty string (verified directly), which previously broke the
+// WHOLE kkit:modelMeta tag's round-trip (creator/modified included) any
+// time no license had been chosen, since the one dropped attribute threw
+// off backend server.py's own regex parse of the other two as well.
+export const NO_LICENSE = 'None specified';
 const LICENSE_OPTIONS = [NO_LICENSE, 'CC BY', 'CC BY-SA', 'GPLv3', 'None'];
 
 // Order/labels match the File menu's own read-only model-info line.
@@ -164,7 +170,7 @@ export default function FileMenuBox({
         runtime,
         plotDt,
         creator,
-        license: license === NO_LICENSE ? '' : license,
+        license,
         modified: nowIso,
         created: createdIso,
         sx,

@@ -2099,7 +2099,17 @@ def save_sbml():
 
 _RUN_SETTINGS_RE = re.compile(r'<kkit:runSettings\b[^>]*\bruntime="([^"]*)"[^>]*\bplotDt="([^"]*)"')
 _MODEL_META_RE = re.compile(
-    r'<kkit:modelMeta\b[^>]*\bcreator="([^"]*)"[^>]*\blicense="([^"]*)"[^>]*\bmodified="([^"]*)"'
+    r'<kkit:modelMeta\b[^>]*\bcreator="([^"]*)"'
+    # license is optional here -- not because a current save can ever omit
+    # it (the frontend always sends a real string, even for "no license
+    # chosen"; see FileMenuBox's own NO_LICENSE), but so a file saved by
+    # an older version of this app (back when an empty license string got
+    # silently dropped by libsbml's own annotation-string parser, taking
+    # creator/modified down with it since this whole match would
+    # otherwise fail) still recovers its real creator/modified instead of
+    # losing all three fields over one legacy-missing attribute.
+    r'(?:[^>]*\blicense="([^"]*)")?'
+    r'[^>]*\bmodified="([^"]*)"'
 )
 _LAYOUT_GRID_RE = re.compile(r'<kkit:layoutGrid\b[^>]*\bsx="([^"]*)"[^>]*\bscaleIcons="([^"]*)"')
 
@@ -2133,7 +2143,11 @@ def load_sbml():
         if m:
             model_meta = {
                 "creator": html.unescape(m.group(1)),
-                "license": html.unescape(m.group(2)),
+                # '' here (never present at all, or the pre-fix empty-
+                # string case) -- the frontend's own `|| NO_LICENSE` on
+                # load falls back to "None specified" exactly like it
+                # does for a missing modelMeta tag entirely.
+                "license": html.unescape(m.group(2)) if m.group(2) else "",
                 "modified": html.unescape(m.group(3)),
             }
         m = _LAYOUT_GRID_RE.search(annotation)
