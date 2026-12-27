@@ -542,6 +542,7 @@ _KKIT_STIM_TAG_RE = re.compile(
     r'(?:[^>]*\binputs="([^"]*)")?'
     r'(?:[^>]*\bnotes="([^"]*)")?'
     r'(?:[^>]*\bflipped="([^"]*)")?'
+    r'(?:[^>]*\bcolor="([^"]*)")?'
     r'[^>]*\bx="([^"]*)"[^>]*\by="([^"]*)"[^>]*>'
     r"(.*?)</kkit:stimulus>",
     re.DOTALL,
@@ -591,6 +592,7 @@ def _snapshot_stims(model_path):
             "inputs": _function_inputs(f),
             "notes": info.notes if info else "",
             "flipped": bool(info.flipped) if info else False,
+            "color": info.color if info else "",
         })
     return stims
 
@@ -650,6 +652,7 @@ def _inject_stim_annotations(content, model_path, stims):
             # normalization) rather than a literal "\n" to survive.
             f'notes="{html.escape(s["notes"]).replace(chr(10), "&#10;")}" '
             f'flipped="{int(s["flipped"])}" '
+            f'color="{html.escape(s["color"])}" '
             f'x="{s["x"]}" y="{s["y"]}">'
             f'{html.escape(s["expr"])}</kkit:stimulus>'
             for s in by_species_id[sid_match.group(1)]
@@ -682,7 +685,7 @@ def _restore_stims(doc, model_path):
         if target_path is None:
             continue
         for m in _KKIT_STIM_TAG_RE.finditer(sp.getAnnotationString() or ""):
-            name, field, kind, num_inputs_str, inputs_str, notes, flipped_str, x, y, expr = m.groups()
+            name, field, kind, num_inputs_str, inputs_str, notes, flipped_str, color, x, y, expr = m.groups()
             target = moose.element(target_path)
             container = target.path
             stim_name = _unique_name(container, name or "stim")
@@ -728,7 +731,8 @@ def _restore_stims(doc, model_path):
                 if slot < len(func.x):
                     moose.connect(moose.element(input_path), "nOut", func.x[slot], "input")
                 slot += 1
-            create_info(func.path, float(x), float(y), color="red",
+            create_info(func.path, float(x), float(y),
+                        color=html.unescape(color) if color else "red",
                         notes=html.unescape(notes) if notes else "",
                         flipped=flipped_str == "1")
 
