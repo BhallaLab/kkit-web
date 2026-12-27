@@ -169,6 +169,29 @@ const EDITABLE_ENDPOINTS = {
   genfunc: '/api/update_stim',
 };
 
+// Auto-layout (Square/Flow, single-level or recursive) computes its own
+// flip guesses and applies them straight to on-screen state the same way
+// onToggleFlip's quick canvas toggle used to -- but a save reads the live
+// MOOSE model's own Annotator fields (see server.py's save_sbml), never
+// React state, so a value that's never actually POSTed to the backend is
+// invisible to it regardless of how long it sits correctly on screen.
+// Shared by all four auto-layout callbacks below; `flipMap` is whichever
+// one of them (squareFlips/flowFlips/flips/flipsOut) that run just
+// computed, `rawById` is already in scope there (flowGraph.nodes.map(n =>
+// n.data), keyed by id) for the `.type` lookup EDITABLE_ENDPOINTS needs.
+// Fire-and-forget, same reasoning as onToggleFlip's own call.
+function persistFlips(flipMap, rawById) {
+  Object.entries(flipMap).forEach(([id, flipped]) => {
+    const endpoint = rawById[id] && EDITABLE_ENDPOINTS[rawById[id].type];
+    if (!endpoint) return;
+    fetch(`${API_BASE}${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, fields: { flipped } }),
+    }).catch(() => {});
+  });
+}
+
 // The order-dependent fields describe_reac recomputes whenever a
 // substrate/product edge changes a Reac's order (see rescale_reac_for_
 // order_change on the backend) -- merged from add_edge/remove_edge's own
@@ -1033,9 +1056,21 @@ function assignAbsolutePositions(containerId, originX, originY, rawById, localLa
 // refreshGraph still runs between edits, before a Save, so there's often
 // nothing saved yet to read back), keyed by node id; the former just
 // passes empty maps so everything gets freshly computed defaults.
-function buildFlowNodes(graph, scale, cellUnit, preserve = {}) {
-  const flips = computeInitialFlips(graph);
-  const parentSides = computeInitialParentSides(graph);
+//
+// `useHeuristic` gates computeInitialFlips/computeInitialParentSides, the
+// position-based guessing fallback for a node `preserve` doesn't already
+// have an opinion on -- the user's own explicit call: auto-layout (and
+// its flip guess) should only ever run when asked for (a group's own
+// layout button, or implicitly for a brand-new node mid-session, which is
+// what refreshGraph's own preserve-by-id miss actually detects), never
+// just from opening/reloading a file. toFlowGraph (the genuine fresh-load
+// path, `preserve` always empty there) passes false so every node's
+// flipped/parentSide comes straight from the backend's own stored value,
+// full stop -- refreshGraph leaves this at its default (true), where it
+// only ever actually fires for a node id `preserve` has never seen before.
+function buildFlowNodes(graph, scale, cellUnit, preserve = {}, useHeuristic = true) {
+  const flips = useHeuristic ? computeInitialFlips(graph) : {};
+  const parentSides = useHeuristic ? computeInitialParentSides(graph) : {};
   const rawById = {};
   graph.nodes.forEach((n) => {
     rawById[n.id] = n;
@@ -1233,7 +1268,11 @@ function buildFlowNodes(graph, scale, cellUnit, preserve = {}) {
 }
 
 function toFlowGraph(graph, scale, cellUnit) {
-  return buildFlowNodes(graph, scale, cellUnit);
+  // The genuine fresh-load path (handleGraphResult) -- no preserve, and no
+  // position-based flip/parentSide guessing either (see buildFlowNodes'
+  // own useHeuristic comment): a file being opened should render exactly
+  // what's stored, not auto-layout's own guess.
+  return buildFlowNodes(graph, scale, cellUnit, {}, false);
 }
 
 // Which group/compartment (if any) a drop point at (kx, ky) -- in the same
@@ -2842,6 +2881,7 @@ export default function App() {
               return squareFlips[n.id] !== undefined ? { ...n, data: { ...n.data, flipped: squareFlips[n.id] } } : n;
             }),
           }));
+          persistFlips(squareFlips, rawById);
           setAutoLayoutUndoSnapshot(undoSnapshot);
           refreshGraphRef.current?.();
           // Deliberately NOT bumping loadGeneration (and so NOT re-fitting
@@ -2999,6 +3039,7 @@ export default function App() {
               return flowFlips[n.id] !== undefined ? { ...n, data: { ...n.data, flipped: flowFlips[n.id] } } : n;
             }),
           }));
+          persistFlips(flowFlips, rawById);
           setAutoLayoutUndoSnapshot(undoSnapshot);
           refreshGraphRef.current?.();
         })
@@ -3039,11 +3080,20 @@ export default function App() {
           ...g,
           nodes: g.nodes.map((n) => (flipById.get(n.id) !== undefined ? { ...n, data: { ...n.data, flipped: flipById.get(n.id) } } : n)),
         }));
+        // The layout this undoes already persisted its own computed flips
+        // (see persistFlips) -- undoing locally without also telling the
+        // backend would leave it permanently stuck on the undone layout's
+        // flips instead.
+        const rawById = {};
+        flowGraph.nodes.forEach((n) => {
+          rawById[n.id] = n.data;
+        });
+        persistFlips(Object.fromEntries(flipById), rawById);
         setAutoLayoutUndoSnapshot(null);
         refreshGraphRef.current?.();
       })
       .catch((err) => setStatus(`error: ${err}`));
-  }, [autoLayoutUndoSnapshot]);
+  }, [autoLayoutUndoSnapshot, flowGraph.nodes]);
 
   // The recursive version of the same action -- see computeLocalLayouts/
   // assignAbsolutePositions' own block comment for why this needs two
@@ -3181,6 +3231,7 @@ export default function App() {
               return flips[n.id] !== undefined ? { ...n, data: { ...n.data, flipped: flips[n.id] } } : n;
             }),
           }));
+          persistFlips(flips, rawById);
           setAutoLayoutUndoSnapshot(undoSnapshot);
           // Unlike the single-level layout actions above (which leave the
           // viewport alone -- see their own "deliberately not bumping"
@@ -3333,6 +3384,7 @@ export default function App() {
               return flipsOut[n.id] !== undefined ? { ...n, data: { ...n.data, flipped: flipsOut[n.id] } } : n;
             }),
           }));
+          persistFlips(flipsOut, rawById);
           setAutoLayoutUndoSnapshot(undoSnapshot);
           // See onAutoLayoutRecursive's own matching comment just above.
           return refreshGraphRef.current?.().then(() => setLoadGeneration((g) => g + 1));
