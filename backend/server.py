@@ -882,6 +882,16 @@ def _update_node(node_id, fields, numeric_fields, bool_fields, describe_fn, stri
         return jsonify({"error": f"node not found: {node_id}"}), 404
 
     elem = moose.element(node_id)
+    # /info is normally created alongside a node at the moment it first
+    # gets any explicit position (create_info) -- but a Function object
+    # (stim/func/genfunc) loaded from a legacy .g file never goes through
+    # that (see update_position's own matching comment/fix for the
+    # equivalent, first-hit case on a freshly-loaded compartment): it has
+    # nothing to create one until its first edit through here, which
+    # flipped now is for a plain summation "func" (nothing else about it
+    # is ever editable at all -- see describe_stim's own docstring).
+    if not moose.exists(node_id + "/info"):
+        create_info(node_id, 0.0, 0.0)
     # `info` is a live object reference, not a path string -- it stays valid
     # even after the rename below changes elem's (and info's) own .path.
     info = moose.element(node_id + "/info")
