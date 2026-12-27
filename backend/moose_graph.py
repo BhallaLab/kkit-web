@@ -47,7 +47,10 @@ def diameter_to_volume(diameter):
 
 def _info(path):
     if not moose.exists(path + "/info"):
-        return {"x": 0.0, "y": 0.0, "color": "white", "textColor": "black", "notes": "", "width": 0.0, "height": 0.0}
+        return {
+            "x": 0.0, "y": 0.0, "color": "white", "textColor": "black", "notes": "",
+            "width": 0.0, "height": 0.0, "flipped": False, "parentSide": "",
+        }
     info = moose.element(path + "/info")
     return {
         "x": info.x,
@@ -75,10 +78,16 @@ def _info(path):
         # harmless (just unused) on everything else.
         "width": info.width,
         "height": info.height,
+        # Likewise flipped/parentSide -- only meaningful for pool/reac/enz/
+        # concchan/func-type nodes (parentSide only for enz/concchan), but
+        # harmless (just unused) on group/compartment/stim.
+        "flipped": bool(info.flipped),
+        "parentSide": info.parentSide,
     }
 
 
-def create_info(path, x, y, color="white", notes="", width=0.0, height=0.0):
+def create_info(path, x, y, color="white", notes="", width=0.0, height=0.0,
+                 flipped=False, parent_side=""):
     info = moose.Annotator(path + "/info")
     info.x = x
     info.y = y
@@ -87,6 +96,8 @@ def create_info(path, x, y, color="white", notes="", width=0.0, height=0.0):
     info.notes = notes
     info.width = width
     info.height = height
+    info.flipped = flipped
+    info.parentSide = parent_side
     return info
 
 

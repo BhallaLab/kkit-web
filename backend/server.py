@@ -907,6 +907,10 @@ def _update_node(node_id, fields, numeric_fields, bool_fields, describe_fn, stri
             info.color = normalize_color(value)
         elif key == "notes":
             info.notes = value
+        elif key == "flipped":
+            info.flipped = bool(value)
+        elif key == "parentSide":
+            info.parentSide = str(value)
 
     result = describe_fn(elem.path)
     result["previousId"] = node_id
