@@ -22,6 +22,7 @@ from moose_graph import (
     describe_concchan,
     describe_stim,
     create_info,
+    _info,
     is_enz_complex,
     container_parent_id,
     _CONTAINER_CLASSES,
@@ -32,6 +33,7 @@ from moose_graph import (
     _function_inputs,
     set_func_expr,
     clean_func_expr,
+    _FUNC_XVAR_RE,
     _reac_orders,
     rescale_reac_for_order_change,
 )
@@ -64,9 +66,7 @@ def _wrap_notes(text):
 # model's own top level. moose.loadModel's own 'ee' GENESIS parser silently
 # DROPS this entirely -- verified directly, no "notes" child or field
 # exists anywhere on the loaded object tree afterward -- so this has to be
-# pulled from the raw uploaded text instead, the same way this app already
-# treats moose's own SBML writer as unable to round-trip a model-level
-# extra (see _inject_stim_annotations' own docstring).
+# pulled from the raw uploaded text instead.
 _G_LINE_CONTINUATION_RE = re.compile(r"\\\s*\r?\n\s*")
 _G_MODEL_NOTES_RE = re.compile(r'simundump\s+text\s+/kinetics/notes\s+\d+\s+"((?:[^"\\]|\\.)*)"')
 _G_ESCAPE_RE = re.compile(r"\\(.)")
@@ -533,208 +533,6 @@ def _extract_collapsed(content, model_path):
         if val is not None:
             result[c.path] = val
     return result
-
-
-_KKIT_STIM_TAG_RE = re.compile(
-    r'<kkit:stimulus[^>]*\bname="([^"]*)"[^>]*\bfield="([^"]*)"'
-    r'(?:[^>]*\bkind="([^"]*)")?'
-    r'(?:[^>]*\bnumInputs="([^"]*)")?'
-    r'(?:[^>]*\binputs="([^"]*)")?'
-    r'(?:[^>]*\bnotes="([^"]*)")?'
-    r'(?:[^>]*\bflipped="([^"]*)")?'
-    r'(?:[^>]*\bcolor="([^"]*)")?'
-    r'[^>]*\bx="([^"]*)"[^>]*\by="([^"]*)"[^>]*>'
-    r"(.*?)</kkit:stimulus>",
-    re.DOTALL,
-)
-_RULE_BLOCK_RE = re.compile(r"<listOfRules>.*?</listOfRules>", re.DOTALL)
-
-
-def _snapshot_stims(model_path):
-    """Function-based Stimulus/summation/general-function objects:
-    moose.writeSBML doesn't represent them faithfully at all -- verified
-    directly, it flattens the valueOut connection into an *invalid* SBML
-    assignmentRule referencing the bare identifier 't' (not a valid
-    reference to any species/compartment/parameter/reaction, so any
-    strict SBML consumer rejects it), and the Function object's own
-    identity, expr, pool-input wiring and position are all lost from the
-    file entirely. Persisted instead via a custom annotation on the target
-    species (see _inject_stim_annotations), the same approach already used
-    for plot windows -- snapshotting here (rather than reading back
-    anything from the written file) since nothing about one of these
-    survives the write in a usable form to read back from.
-
-    `kind`/`inputs`/`numInputs` are what let a summation or general
-    function's own pool-input wiring (never captured here before -- see
-    the bug this was written to fix: reloading such a model silently lost
-    every funcInput connection, and a summation function's own
-    allowUnknownVariable=False -- the ONLY thing describe_stim's own
-    classifier uses to tell it apart from a general function, see its own
-    docstring -- was never persisted either, so it silently came back as
-    a general function instead) survive a save/reload round trip too."""
-    stims = []
-    for f in moose.wildcardFind(f"{model_path}/##[ISA=Function]"):
-        f = moose.element(f)
-        target_path, dest_field = _stim_field(f)
-        if not target_path or not dest_field:
-            continue
-        info = moose.element(f.path + "/info") if moose.exists(f.path + "/info") else None
-        kind = "sum" if not f.allowUnknownVariable else "general" if f.numVars > 0 else "stim"
-        stims.append({
-            "name": f.name,
-            "expr": clean_func_expr(f),
-            "field": dest_field[3].lower() + dest_field[4:],
-            "target_path": target_path,
-            "x": info.x if info else 0.0,
-            "y": info.y if info else 0.0,
-            "kind": kind,
-            "num_inputs": f.numVars,
-            "inputs": _function_inputs(f),
-            "notes": info.notes if info else "",
-            "flipped": bool(info.flipped) if info else False,
-            "color": info.color if info else "",
-        })
-    return stims
-
-
-def _inject_stim_annotations(content, model_path, stims):
-    if not stims:
-        return content
-    # moose.writeSBML's Function->assignmentRule serialization is broken in
-    # more than one way: it references the bare identifier 't' (not a
-    # valid SBML variable reference at all), and -- verified directly, when
-    # the target pool is a group member -- sometimes references the
-    # *group's* own id instead of the pool's species id, an outright wrong
-    # target rather than just an invalid one. Since this app never writes
-    # a genuine SBML rule any other way, every <listOfRules> entry in a
-    # file it produces exists only as this same broken byproduct -- so the
-    # whole block is dropped unconditionally (rather than trying to
-    # surgically match rules to targets by variable id, which the second
-    # bug defeats) before our own replacement annotation goes in.
-    content = _RULE_BLOCK_RE.sub("", content)
-    doc = libsbml.readSBMLFromString(content)
-    model = doc.getModel()
-    if model is None:
-        return content
-    paths = _SbmlNamePaths(model)
-    name_path_to_species_id = {
-        paths.species_path(sp.getId()): sp.getId() for sp in model.getListOfSpecies()
-    }
-
-    by_species_id = {}
-    for stim in stims:
-        sid = name_path_to_species_id.get(name_path(stim["target_path"], model_path))
-        if sid is not None:
-            by_species_id.setdefault(sid, []).append(stim)
-    if not by_species_id:
-        return content
-
-    def _replace(m):
-        sid_match = _ID_ATTR_RE.search(m.group(0))
-        if not sid_match or sid_match.group(1) not in by_species_id:
-            return m.group(0)
-        tags = "".join(
-            f'<kkit:stimulus name="{html.escape(s["name"])}" '
-            f'field="{s["field"]}" kind="{s["kind"]}" numInputs="{s["num_inputs"]}" '
-            # Each input pool is written as its own name-path (the same
-            # stable, session-independent identifier the target itself is
-            # matched by -- see name_path's own docstring), "/"-joined
-            # since a plain name can't itself contain "/"; several inputs
-            # are ";"-joined, in x0/x1/... order -- _restore_stims reverses
-            # both splits the same way, against the SAME live_by_path map
-            # it already builds for the target.
-            f'inputs="{html.escape(";".join("/".join(name_path(p, model_path)) for p in s["inputs"]))}" '
-            # A literal newline inside an attribute value is normalized to a
-            # plain space by any compliant XML parser (attribute-value
-            # normalization) -- including libsbml's own re-parse of this
-            # file on the next load -- so a multi-line note needs encoding
-            # as a numeric character reference (exempt from that
-            # normalization) rather than a literal "\n" to survive.
-            f'notes="{html.escape(s["notes"]).replace(chr(10), "&#10;")}" '
-            f'flipped="{int(s["flipped"])}" '
-            f'color="{html.escape(s["color"])}" '
-            f'x="{s["x"]}" y="{s["y"]}">'
-            f'{html.escape(s["expr"])}</kkit:stimulus>'
-            for s in by_species_id[sid_match.group(1)]
-        )
-        return _inject_kkit_tags(m.group(0), tags, "</species>")
-
-    return _SPECIES_BLOCK_RE.sub(_replace, content)
-
-
-def _restore_stims(doc, model_path):
-    """Rebuilds each Stimulus/summation/general-function's actual
-    moose.Function object (expr, target connection, pool-input wiring,
-    kind, position) from the custom annotation this app writes on save
-    (see _inject_stim_annotations) -- moose's own writeSBML+readSBML
-    round-trip loses one of these entirely (see _snapshot_stims's own
-    docstring), so this is the only path that recreates it at all,
-    mirroring how _restore_group_annotations recreates group boxes after
-    the fact."""
-    model = doc.getModel()
-    if model is None:
-        return
-    paths = _SbmlNamePaths(model)
-    live_by_path = {}
-    for p in moose.wildcardFind(model_path + "/##[ISA=PoolBase]"):
-        p = moose.element(p)
-        live_by_path[name_path(p.path, model_path)] = p.path
-
-    for sp in model.getListOfSpecies():
-        target_path = live_by_path.get(paths.species_path(sp.getId()))
-        if target_path is None:
-            continue
-        for m in _KKIT_STIM_TAG_RE.finditer(sp.getAnnotationString() or ""):
-            name, field, kind, num_inputs_str, inputs_str, notes, flipped_str, color, x, y, expr = m.groups()
-            target = moose.element(target_path)
-            container = target.path
-            stim_name = _unique_name(container, name or "stim")
-            func = moose.Function(f"{container}/{stim_name}")
-            func.doEvalAtReinit = True
-            if kind == "sum":
-                func.allowUnknownVariable = False
-            # valueOut must already be connected, and expr already set,
-            # before any func.x[i] indexing below -- a Function's own expr
-            # setter is what allocates its x[] array (to exactly as many
-            # x0/x1/... slots as the formula references, per MOOSE's own
-            # "Function::setNumVar is deprecated. Function object infers
-            # number of variables from the expression" message) -- the
-            # older explicit func.numVars=N setter this used to rely on no
-            # longer does anything on the current Function class (verified
-            # directly: it silently no-ops and leaves x[] at whatever the
-            # expr alone implies, so every x[slot] below would otherwise
-            # raise IndexError) -- see set_func_expr's own docstring for
-            # the valueOut-first requirement. One consequence: a capacity
-            # declared ahead of actually wiring that many inputs (see
-            # update_stim's own numInputs handling) can no longer be
-            # reserved independent of the expr -- num_inputs_str is kept in
-            # the annotation for display purposes but no longer applied
-            # here; any input beyond what the expr itself references is
-            # simply left unconnected (guarded by the slot < len(func.x)
-            # check below) rather than crashing.
-            dest_field = "set" + field[0].upper() + field[1:] if field else "setConc"
-            moose.connect(func, "valueOut", target, dest_field)
-            set_func_expr(func, html.unescape(expr))
-            # Reconnect every input pool, in its own original x0/x1/...
-            # order, resolved via the SAME live_by_path name-path map the
-            # target itself was just matched through -- see add_edge's own
-            # func.x[i] comment for why a bare, non-field-indexed element
-            # reference here would silently misconnect everything past the
-            # first input.
-            slot = 0
-            for name_path_str in (inputs_str or "").split(";"):
-                if not name_path_str:
-                    continue
-                input_path = live_by_path.get(tuple(name_path_str.split("/")))
-                if input_path is None:
-                    continue
-                if slot < len(func.x):
-                    moose.connect(moose.element(input_path), "nOut", func.x[slot], "input")
-                slot += 1
-            create_info(func.path, float(x), float(y),
-                        color=html.unescape(color) if color else "red",
-                        notes=html.unescape(notes) if notes else "",
-                        flipped=flipped_str == "1")
 
 
 _GROUP_BLOCK_RE = re.compile(r"<groups:group\b.*?</groups:group>", re.DOTALL)
@@ -1274,7 +1072,21 @@ def add_edge():
         # actually running a live simulation.
         slot = len(_function_inputs(func))
         if slot >= func.numVars:
-            func.numVars = slot + 1
+            # numVars/x[] can no longer be grown by direct assignment --
+            # moose-core deprecated that (Function.cpp, "made it
+            # ReadOnlyValueFinfo to avoid hard to detect bugs"; verified
+            # directly, func.numVars = N and func.x.num = N are now both
+            # silent no-ops). The only way to grow x[] is setting .expr to
+            # a string that references that many x-tokens, which parses
+            # and auto-grows it. A sum's expr is already fully determined
+            # by input count, so just rebuild it for the new count before
+            # connecting. A general function's expr is independently
+            # user-authored and must not be overwritten -- pad it with a
+            # value-preserving extra term instead, solely to grow x[].
+            if kind == "sum":
+                set_func_expr(func, "+".join(f"x{i}" for i in range(slot + 1)))
+            else:
+                set_func_expr(func, f"({clean_func_expr(func)})+x{slot}*0")
         moose.connect(moose.element(from_id), "nOut", func.x[slot], "input")
         input_ids = _function_inputs(func)
         if kind == "sum":
@@ -1327,53 +1139,84 @@ def remove_edge():
         before = _function_inputs(func)
         if pool_id not in before:
             return jsonify({"error": "connection not found"}), 404
-        declared_capacity = func.numVars
         remaining = [p for p in before if p != pool_id]
-        # Deleting only the ONE message for `pool_id` (whichever field-
-        # indexed slot it happened to occupy, see add_edge's own
-        # func.x[i] comment) can leave a GAP in the middle of the 0..N-1
-        # slot range -- every remaining input is instead disconnected and
-        # reconnected fresh, in the same relative order, to a contiguous
-        # range, which is what actually keeps the simulation's own real
-        # x0/x1/... reading exactly the same pools _function_inputs' own
-        # read-back (and this app's own UI) reports (verified directly:
-        # leaving a gap in place left the function's own live value
-        # permanently stuck at whatever it was before the removal, still
-        # counting the just-removed input).
-        #
-        # Each existing input's own message is found via ITS OWN msgOut
-        # (the pool's outgoing side), the same narrow, per-input lookup
-        # the single-message delete used before this whole reconnect-
-        # everything approach -- enumerating from the DESTINATION side
-        # instead (func's own "x" child's msgIn) crashed outright
-        # (verified directly, a segfault) on an unrelated internal entry
-        # moose itself apparently keeps there alongside the real input
-        # messages.
-        for p in before:
-            pool_elem = moose.element(p)
-            for m in pool_elem.msgOut:
-                msg = moose.element(m)
-                if "input" in msg.destFieldsOnE2 and moose.element(msg.e2).parent.path == func.path:
-                    moose.delete(msg)
-                    break
-        func.numVars = 0
-        for i, p in enumerate(remaining):
-            func.numVars = i + 1
-            moose.connect(moose.element(p), "nOut", func.x[i], "input")
         kind = body.get("kind")
+
+        if kind == "general":
+            # Unlike a sum (whose expr is always auto-regenerated to
+            # exactly match whatever's left, see below), a general
+            # function's expr is user-authored text that references its
+            # inputs by fixed slot number -- x0, x1, .... Removing any
+            # input except the last-connected one shifts every later
+            # slot down by one to stay contiguous (Stoich requires no
+            # gaps -- verified directly, see this function's own matching
+            # comment below), which would silently repoint the expr's own
+            # xN references at different pools than the ones the user
+            # typed them against. There's no safe automatic rewrite for
+            # that (a bare reference to the slot actually being removed
+            # has no sensible substitute at all), so this is refused
+            # outright rather than risk installing a general function
+            # whose math no longer means what its own text says.
+            removed_index = before.index(pool_id)
+            if removed_index != len(before) - 1:
+                return jsonify({"error": "can't remove this input -- only the "
+                                "most-recently-connected input can be removed from "
+                                "a general function, since removing any other would "
+                                "shift the remaining ones to different x0/x1/... "
+                                "slots than the expression currently refers to"}), 400
+            max_referenced = max((int(m.group(1)) for m in _FUNC_XVAR_RE.finditer(clean_func_expr(func))),
+                                 default=-1)
+            if max_referenced >= len(remaining):
+                return jsonify({"error": f"can't remove this input -- the expression "
+                                f"still references x{max_referenced}; edit the "
+                                f"expression to remove that reference first"}), 400
+
+        # Shrinking a Function's input count can no longer be done by
+        # disconnecting the gap and leaving numVars alone -- moose-core
+        # deprecated setting numVars directly (see add_edge's own
+        # matching comment), and that field can also only ever grow, not
+        # shrink, once set. A stale, disconnected trailing x[] slot left
+        # over from before this removal would then fail Stoich's own
+        # compile-time check the next time the model is run (verified
+        # directly: ASSERT_EQ(numSrc, n, ...) in
+        # Stoich::installAndUnschedFunc requires every x[] slot to have a
+        # live connected message -- no allowance for "declared but not
+        # yet wired", which is also why a general function's own
+        # numInputs is no longer independently settable at all, see
+        # create_genfunc/update_stim's own matching comments). The only
+        # way left to get numVars back down to exactly len(remaining) is
+        # to delete the Function outright and recreate a fresh one at
+        # the same path -- its /info (position, color, notes, flipped)
+        # is read off the old one first and reapplied, so the node's
+        # on-canvas identity and appearance survive even though the
+        # underlying moose object doesn't.
+        target_id, dest_field = _stim_field(func)
+        old_info = _info(func.path)
         if kind == "sum":
-            # A summation function's own expr/numVars stay in lockstep
-            # with however many inputs are actually wired -- see
-            # add_edge's own matching comment.
-            set_func_expr(func, "+".join(f"x{i}" for i in range(len(remaining))))
+            new_expr = "+".join(f"x{i}" for i in range(len(remaining))) if remaining else "0"
         else:
-            # A general function's own declared capacity (numInputs) is
-            # left exactly as it was -- removing one connection just
-            # frees that slot up again, it doesn't shrink how many the
-            # node is set up to handle (see update_stim's own numInputs
-            # handling).
-            func.numVars = max(func.numVars, declared_capacity)
-        return jsonify({"ok": True, "numInputs": func.numVars, "funcUpdate": describe_stim(func.path)})
+            # A general function's own user-authored expr text is left
+            # exactly as it was -- only its declared input count (now
+            # always == len(remaining), not settable independently of it
+            # any more) changes. If the removed input wasn't the last
+            # slot, the remaining ones are renumbered to stay contiguous
+            # (below), same as before this fix -- a pre-existing
+            # consideration for whoever authors the expr text, not
+            # something new here.
+            new_expr = clean_func_expr(func)
+        container, name = func.parent.path, func.name
+        moose.delete(func)
+        new_func = moose.Function(f"{container}/{name}")
+        new_func.doEvalAtReinit = True
+        moose.connect(new_func, "valueOut", moose.element(target_id), dest_field)
+        set_func_expr(new_func, new_expr)
+        for i, p in enumerate(remaining):
+            moose.connect(moose.element(p), "nOut", new_func.x[i], "input")
+        create_info(new_func.path, old_info["x"], old_info["y"], color=old_info["color"],
+                    notes=old_info["notes"], width=old_info["width"], height=old_info["height"],
+                    flipped=old_info["flipped"], parent_side=old_info["parentSide"])
+        return jsonify({"ok": True, "numInputs": len(remaining),
+                        "funcUpdate": describe_stim(new_func.path)})
 
     if edge_type not in _EDGE_SRC_FIELD:
         return jsonify({"error": f"unsupported edge type: {edge_type}"}), 400
@@ -1762,25 +1605,24 @@ def create_sumfunc():
 @app.post("/api/create_genfunc")
 def create_genfunc():
     """A general function is a plain moose.Function with a user-authored
-    expr and a fixed (but user-adjustable, see update_stim's own
-    numInputs handling) number of pool-input slots, referenced in its own
-    expr as x0, x1, .... Dropped onto a target pool the same way
-    create_stim/create_sumfunc are."""
+    expr and however many pool-input slots are actually wired (add_edge/
+    remove_edge), referenced in its own expr as x0, x1, .... Created with
+    zero inputs, the same as create_sumfunc -- a slot can no longer be
+    declared ahead of wiring (moose-core deprecated setting numVars
+    directly, and Stoich's own compile step rejects a declared-but-
+    unwired slot outright, see add_edge/remove_edge's own matching
+    comments), so an incoming "numInputs" is accepted but ignored, purely
+    so an older frontend build that still sends one doesn't error out.
+    Dropped onto a target pool the same way create_stim/create_sumfunc
+    are."""
     body = request.json or {}
     target, err = _create_target_pool(body)
     if err:
         return err
-    try:
-        num_inputs = int(body.get("numInputs", 2))
-    except (TypeError, ValueError):
-        return jsonify({"error": "numInputs must be a whole number"}), 400
-    if num_inputs < 0:
-        return jsonify({"error": "numInputs can't be negative"}), 400
 
     container = target.path
     name = _unique_name(container, body.get("name") or "func")
     func = moose.Function(f"{container}/{name}")
-    func.numVars = num_inputs
     func.doEvalAtReinit = True
     dest_field = _STIM_FIELD_BY_BUFFERED[bool(target.isBuffered)]
     moose.connect(func, "valueOut", target, dest_field)
@@ -1863,21 +1705,20 @@ def update_stim():
         if error:
             return jsonify({"error": error}), 400
 
-    # A general function's own "how many inputs it handles" (see
-    # PropertiesMenuBox's numInputs field) -- not a plain numeric field
-    # _update_node can just setattr, since shrinking it needs to refuse
-    # ever orphaning an already-wired input.
-    if "numInputs" in fields:
-        try:
-            new_count = int(fields.pop("numInputs"))
-        except (TypeError, ValueError):
-            return jsonify({"error": "numInputs must be a whole number"}), 400
-        if new_count < 0:
-            return jsonify({"error": "numInputs can't be negative"}), 400
-        wired = len(_function_inputs(f))
-        if new_count < wired:
-            return jsonify({"error": f"can't reduce below {wired} -- that many inputs are already wired"}), 400
-        f.numVars = new_count
+    # A general function's own "how many inputs it handles" is no longer
+    # independently settable -- it always equals however many are
+    # actually wired (add_edge/remove_edge), the same as a summation
+    # function. moose-core deprecated setting numVars directly (see
+    # add_edge's own matching comment), and that field can also only
+    # grow, never shrink, once set -- so "declare capacity ahead of
+    # wiring" can no longer be supported at all (a declared-but-unwired
+    # slot leaves a gap in func.x[] that Stoich's own compile step
+    # rejects outright, verified directly: ASSERT_EQ(numSrc, n, ...) in
+    # Stoich::installAndUnschedFunc requires every x[] slot to have a
+    # live connected message). fields.pop here only to discard a stale
+    # "numInputs" the frontend might still send; see create_genfunc's own
+    # matching comment.
+    fields.pop("numInputs", None)
 
     # expr always goes through set_func_expr (never a plain setattr, see
     # its own docstring) so a general function's user-authored, clean
@@ -2088,7 +1929,6 @@ def save_sbml():
     created = body.get("created", "")
     sx = body.get("sx")
     scale_icons = body.get("scaleIcons")
-    stim_snapshot = _snapshot_stims(g.session["model_path"])
 
     # Both custom model-level annotations have to go in through a SINGLE
     # setAnnotation call -- it replaces the model's whole annotation block
@@ -2149,7 +1989,6 @@ def save_sbml():
     os.remove(path)
     content = _fix_missing_reaction_group_memberships(content)
     content = _inject_plot_annotations(content, g.session["model_path"], plots)
-    content = _inject_stim_annotations(content, g.session["model_path"], stim_snapshot)
     content = _inject_collapsed_annotations(content, g.session["model_path"], collapsed)
     return jsonify({"sbml": content})
 
@@ -2187,8 +2026,7 @@ def load_sbml():
     model_meta = None
     layout_grid = None
     created = ""
-    doc = libsbml.readSBMLFromString(content)
-    model = doc.getModel()
+    model = libsbml.readSBMLFromString(content).getModel()
     if model is not None:
         notes = _unwrap_notes(model.getNotesString())
         if model.isSetModelHistory():
@@ -2224,7 +2062,6 @@ def load_sbml():
     if load_error:
         return jsonify({"error": f"could not load SBML: {load_error.strip()}"}), 400
     _strip_dummy_reaction(model_path)
-    _restore_stims(doc, model_path)
     extra_plot_windows = _extract_plot_windows(content, model_path)
     extra_collapsed = _extract_collapsed(content, model_path)
     result = build_graph(model_path, extra_plot_windows, extra_collapsed)

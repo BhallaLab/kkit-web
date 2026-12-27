@@ -749,10 +749,10 @@ export function FuncNode({ id, data, selected }) {
 
 // A general function -- same shape/handle roles as FuncNode (a summation
 // function) just above, but with a user-authored expr instead of an
-// always-exact "x0+x1+..." one, and a DECLARED (not just "however many
-// are wired") input count -- see moose_graph.py's describe_stim's own
-// three-way classification and PropertiesMenuBox's own numInputs field.
-// Every pool input still shares the SAME single target handle (moose
+// always-exact "x0+x1+..." one. Its own input count is just however many
+// are actually wired, same as a sum -- see moose_graph.py's describe_stim
+// own three-way classification. Every pool input still shares the SAME
+// single target handle (moose
 // itself has no reliable way to address "connect specifically to x2" --
 // see add_edge's own funcInput comment -- so a genuinely separate named
 // handle per slot would promise more positional precision than actually

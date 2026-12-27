@@ -249,7 +249,6 @@ function initialFieldsFor(node, units) {
   // add_edge's own funcInput handling, never user-typed (see its own
   // read-only display below instead).
   if (node.type === 'stim' || node.type === 'genfunc') fields.expr = node.data.expr ?? '';
-  if (node.type === 'genfunc') fields.numInputs = String(node.data.numInputs ?? 0);
   // Which of the target pool's own fields this drives -- conc/concInit
   // (mM) or n/nInit (# of molecules), see the Controls Field toggle below.
   if (node.type === 'stim' || node.type === 'func' || node.type === 'genfunc') fields.field = node.data.field || 'conc';
@@ -286,9 +285,6 @@ function buildPayload(node, fields, units) {
     .forEach((key) => {
       parsed[key] = toNativeValue(node, key, parseFloat(fields[key]), units);
     });
-  // A whole number of input slots, not a rate/concentration field
-  // (editableRowsFor's own numeric rows), so it's parsed separately here.
-  if (node.type === 'genfunc') parsed.numInputs = parseInt(fields.numInputs, 10);
   return parsed;
 }
 
@@ -534,21 +530,6 @@ export default function PropertiesMenuBox({
                     minRows={2}
                     value={fields.expr}
                     onChange={(e) => setField('expr', e.target.value)}
-                  />
-                </Tooltip>
-              </Grid>
-            )}
-            {node.type === 'genfunc' && (
-              <Grid size={12}>
-                <Tooltip title="Referred to in the expression above as x0, x1, ... in the order you connect pools to it.">
-                  <TextField
-                    fullWidth
-                    type="number"
-                    label="Number of inputs"
-                    size="small"
-                    value={fields.numInputs}
-                    onChange={(e) => setField('numInputs', e.target.value)}
-                    slotProps={{ htmlInput: { min: 0 } }}
                   />
                 </Tooltip>
               </Grid>

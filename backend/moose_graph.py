@@ -498,7 +498,16 @@ def describe_concchan(path):
     })
 
 
-_FUNC_NA = 6.0221415e23  # exactly moose-core's own basecode/header.h NA constant
+# moose's own live Avogadro constant (basecode/Constants.h), not a
+# hardcoded literal -- a stale copy here previously drifted from the
+# actual compiled-in value (confirmed directly: 6.0221415e23 vs the real
+# 6.02214076e23), which matters for more than numeric drift: the SBML
+# reader installs a kkit-authored Function's expr using this exact same
+# constant's own repr() text (see reader.py's _KkitInputs), so any
+# mismatch here would also break clean_func_expr's purely syntactic
+# pattern-match against a reloaded model, not just introduce a tiny
+# rounding error.
+_FUNC_NA = moose.NA
 _FUNC_XVAR_RE = re.compile(r"\bx(\d+)\b")
 
 
@@ -691,13 +700,23 @@ def describe_stim(path):
     - numVars>0 (and not a sum): a general function, user-authored,
       referencing its own x0, x1, ... inputs however it likes (and possibly
       other names too, unlike a summation function) -- type "genfunc" (the
-      f(x) icon).
+      f(x) icon). Its own input count can no longer be declared ahead of
+      wiring (see create_genfunc/update_stim's own matching comments), so
+      numVars here always equals however many are actually wired, the
+      same as a sum -- there's no "reserved but unwired slot" case left
+      to distinguish.
     All three still drive a target pool the same way (_stim_field)."""
     f = moose.element(path)
     target_id, dest_field = _stim_field(f)
     input_ids = _function_inputs(f)
     expr = clean_func_expr(f)
-    if _is_plain_sum_expr(expr, f.numVars):
+    # The sum check uses len(input_ids), not f.numVars: numVars can only
+    # grow, never shrink (moose-core deprecated setting it -- see
+    # add_edge's own matching comment), so after a sum has had an input
+    # removed, f.numVars can be stuck higher than its own actual,
+    # currently-wired input count, which len(input_ids) always reflects
+    # correctly regardless of that history.
+    if _is_plain_sum_expr(expr, len(input_ids)):
         node_type = "func"
     elif f.numVars == 0:
         node_type = "stim"
@@ -711,13 +730,12 @@ def describe_stim(path):
         # in this API (e.g. describe_pool's own "conc"/"concInit" keys).
         "field": dest_field[3].lower() + dest_field[4:] if dest_field else None,
         "inputIds": input_ids,
-        # A general function's own "how many inputs it handles" (see
-        # PropertiesMenuBox's own numInputs field) -- f.numVars itself,
-        # not len(input_ids): the two can genuinely differ, since
-        # increasing this count (create_genfunc/update numInputs) reserves
-        # a new, not-yet-wired slot ahead of actually connecting anything
-        # to it.
-        "numInputs": f.numVars,
+        # A general function's own "how many inputs it handles" is just
+        # len(input_ids) now, the same as a sum -- declaring capacity
+        # ahead of wiring is no longer supported at all (see this
+        # function's own docstring note on "genfunc" above), so there's
+        # no longer a case where f.numVars would differ from it.
+        "numInputs": len(input_ids),
     })
 
 

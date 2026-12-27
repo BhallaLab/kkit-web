@@ -4252,11 +4252,13 @@ export default function App() {
     [refreshGraph, scale]
   );
 
-  // A general function is created with a default 2-slot capacity (see
-  // create_genfunc/PropertiesMenuBox's own numInputs field) and a
-  // harmless "0" placeholder expr -- the user wires its inputs the same
-  // way createSumFuncOnPool's own do, then edits both numInputs and expr
-  // via Properties.
+  // A general function is created with zero pool inputs and a harmless
+  // "0" placeholder expr, exactly like createSumFuncOnPool's own sum --
+  // the user wires its inputs the same way (dragging a connection from
+  // another pool onto its input handle), which grows its slot count to
+  // match, then edits its expr via Properties. Input count can no longer
+  // be declared ahead of wiring at all (see create_genfunc's own
+  // matching comment).
   const createGenFuncOnPool = useCallback(
     (poolNode) => {
       const n = ++creationCounter.current;
@@ -4265,7 +4267,7 @@ export default function App() {
       apiFetch('/api/create_genfunc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetId: poolNode.id, numInputs: 2, name: `func${n}`, x, y }),
+        body: JSON.stringify({ targetId: poolNode.id, name: `func${n}`, x, y }),
       })
         .then((r) => r.json())
         .then((res) => {
