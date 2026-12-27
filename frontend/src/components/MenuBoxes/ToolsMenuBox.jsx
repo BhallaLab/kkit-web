@@ -12,7 +12,7 @@ import {
   MenuItem,
 } from '@mui/material';
 
-const API_BASE = `http://${window.location.hostname}:5001`;
+import { apiFetch } from '../../api';
 
 const REPORT_EXT = { markdown: 'md', tsv: 'tsv', latex: 'tex' };
 
@@ -104,7 +104,7 @@ export default function ToolsMenuBox({ flowGraph }) {
   const [reportError, setReportError] = useState(null);
 
   const handleFindDt = (err) => {
-    fetch(`${API_BASE}/api/tools/find_dt`, {
+    apiFetch('/api/tools/find_dt', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ err }),
@@ -128,7 +128,7 @@ export default function ToolsMenuBox({ flowGraph }) {
     }
     const labelA = rootOptions.find((n) => n.id === rootA)?.name ?? rootA;
     const labelB = rootOptions.find((n) => n.id === rootB)?.name ?? rootB;
-    fetch(`${API_BASE}/api/tools/compare_groups`, {
+    apiFetch('/api/tools/compare_groups', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ rootA, rootB }),
@@ -153,7 +153,7 @@ export default function ToolsMenuBox({ flowGraph }) {
     const labelB = `file "${file.name}"`;
     const reader = new FileReader();
     reader.onload = () => {
-      fetch(`${API_BASE}/api/tools/compare_file`, {
+      apiFetch('/api/tools/compare_file', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -181,7 +181,7 @@ export default function ToolsMenuBox({ flowGraph }) {
   // save -- a real native save dialog where available, a plain download
   // otherwise.
   const handleDownloadReport = async () => {
-    const res = await fetch(`${API_BASE}/api/tools/report`, {
+    const res = await apiFetch('/api/tools/report', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ format: reportFormat }),

@@ -9,7 +9,7 @@ import tempfile
 
 import libsbml
 import moose
-from flask import Flask, jsonify, request
+from flask import Flask, g, jsonify, request
 from flask_cors import CORS
 
 from moose_graph import (
@@ -830,19 +830,37 @@ def _unwrap_notes(notes_xml):
     return html.unescape(m.group(1).replace("<br/>", "\n"))
 
 app = Flask(__name__)
-CORS(app)
+CORS(app, allow_headers=["Content-Type", "X-Session-Id"])
 
 _path_counter = itertools.count()
-_current_model_path = None
+
+# Per-tab/window state -- keyed by a client-generated id (see frontend's
+# api.js) rather than one shared global, so "New Window" loading a
+# different model doesn't invalidate the original tab's own node ids out
+# from under it (confirmed: each generation's own moose model, e.g.
+# /model_0, /model_1, ..., stays alive in memory regardless of which one
+# is "current" -- this is purely about routing each request to the right
+# one). A request with no id at all (e.g. a non-browser API client) falls
+# back to a single shared "default" bucket, matching the old single-model
+# behavior.
+_sessions = {}
+
+
+def _session_id():
+    return request.headers.get("X-Session-Id") or "default"
+
+
+@app.before_request
+def _load_session():
+    g.session = _sessions.setdefault(_session_id(), {"model_path": None, "dose_session": None})
 
 
 def _new_model_path():
     """A fresh, never-before-used moose path for each load, so concurrent or
     repeated loads (e.g. React StrictMode's double effect invocation in dev)
     never collide with leftover state from a previous load."""
-    global _current_model_path
-    _current_model_path = f"/model_{next(_path_counter)}"
-    return _current_model_path
+    g.session["model_path"] = f"/model_{next(_path_counter)}"
+    return g.session["model_path"]
 
 
 @app.errorhandler(Exception)
@@ -898,13 +916,13 @@ def upload_gfile():
 
 @app.get("/api/graph")
 def get_graph():
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
-    return jsonify(build_graph(_current_model_path))
+    return jsonify(build_graph(g.session["model_path"]))
 
 
 def _update_node(node_id, fields, numeric_fields, bool_fields, describe_fn, string_fields=()):
-    if _current_model_path is None or not node_id or not node_id.startswith(_current_model_path):
+    if g.session["model_path"] is None or not node_id or not node_id.startswith(g.session["model_path"]):
         return jsonify({"error": "invalid or stale node id"}), 400
     if not moose.exists(node_id):
         return jsonify({"error": f"node not found: {node_id}"}), 404
@@ -967,7 +985,7 @@ def _update_node(node_id, fields, numeric_fields, bool_fields, describe_fn, stri
     # exactly what read as "editing a pool's concInit makes it (or its
     # group) look top-level" -- nothing moved in the model, only the
     # frontend's own cached copy of where it belonged got corrupted.
-    result["parentId"] = container_parent_id(elem.path, _current_model_path)
+    result["parentId"] = container_parent_id(elem.path, g.session["model_path"])
     return jsonify(result)
 
 
@@ -993,7 +1011,7 @@ _REAC_SIM_FIELDS = {"Kf", "Kb", "numKf", "numKb"}
 def update_reac():
     body = request.json or {}
     node_id = body.get("id")
-    if _current_model_path is None or not node_id or not node_id.startswith(_current_model_path):
+    if g.session["model_path"] is None or not node_id or not node_id.startswith(g.session["model_path"]):
         return jsonify({"error": "invalid or stale node id"}), 400
     if not moose.exists(node_id):
         return jsonify({"error": f"node not found: {node_id}"}), 404
@@ -1057,7 +1075,7 @@ def _apply_enz_rate_fields(elem, fields, editable_keys):
 def update_enz():
     body = request.json or {}
     node_id = body.get("id")
-    if _current_model_path is None or not node_id or not node_id.startswith(_current_model_path):
+    if g.session["model_path"] is None or not node_id or not node_id.startswith(g.session["model_path"]):
         return jsonify({"error": "invalid or stale node id"}), 400
     if not moose.exists(node_id):
         return jsonify({"error": f"node not found: {node_id}"}), 404
@@ -1093,7 +1111,7 @@ def update_compartment():
     body = request.json or {}
     node_id = body.get("id")
     fields = dict(body.get("fields", {}))
-    if _current_model_path is None or not node_id or not node_id.startswith(_current_model_path):
+    if g.session["model_path"] is None or not node_id or not node_id.startswith(g.session["model_path"]):
         return jsonify({"error": "invalid or stale node id"}), 400
     if not moose.exists(node_id):
         return jsonify({"error": f"node not found: {node_id}"}), 404
@@ -1114,7 +1132,7 @@ def update_compartment():
 def update_position():
     body = request.json or {}
     node_id = body.get("id")
-    if _current_model_path is None or not node_id or not node_id.startswith(_current_model_path):
+    if g.session["model_path"] is None or not node_id or not node_id.startswith(g.session["model_path"]):
         return jsonify({"error": "invalid or stale node id"}), 400
     if not moose.exists(node_id):
         return jsonify({"error": f"node not found: {node_id}"}), 404
@@ -1130,7 +1148,7 @@ def update_position():
     # time instead of exactly one).
     new_parent_id = body.get("newParentId")
     if new_parent_id:
-        if not new_parent_id.startswith(_current_model_path) or not moose.exists(new_parent_id):
+        if not new_parent_id.startswith(g.session["model_path"]) or not moose.exists(new_parent_id):
             return jsonify({"error": f"new parent not found: {new_parent_id}"}), 404
         if moose.element(new_parent_id).className not in _CONTAINER_CLASSES:
             return jsonify({"error": "can only move something into a group or compartment"}), 400
@@ -1176,9 +1194,9 @@ def update_position():
 
 
 def _validate_edge_ids(from_id, to_id):
-    if _current_model_path is None or not from_id or not to_id:
+    if g.session["model_path"] is None or not from_id or not to_id:
         return "missing from/to"
-    if not (from_id.startswith(_current_model_path) and to_id.startswith(_current_model_path)):
+    if not (from_id.startswith(g.session["model_path"]) and to_id.startswith(g.session["model_path"])):
         return "invalid or stale node id"
     if not moose.exists(from_id) or not moose.exists(to_id):
         return "node not found"
@@ -1411,14 +1429,14 @@ def _container_path(parent_id=None):
     the model root if that's somehow missing."""
     if parent_id is not None:
         return parent_id
-    kinetics = _current_model_path + "/kinetics"
-    return kinetics if moose.exists(kinetics) else _current_model_path
+    kinetics = g.session["model_path"] + "/kinetics"
+    return kinetics if moose.exists(kinetics) else g.session["model_path"]
 
 
 def _validate_parent_id(parent_id):
     if parent_id is None:
         return None
-    if not parent_id.startswith(_current_model_path) or not moose.exists(parent_id):
+    if not parent_id.startswith(g.session["model_path"]) or not moose.exists(parent_id):
         return f"invalid parent container: {parent_id}"
     return None
 
@@ -1434,7 +1452,7 @@ def _unique_name(container, base):
 
 @app.post("/api/create_pool")
 def create_pool():
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
     parent_id = body.get("parentId")
@@ -1446,13 +1464,13 @@ def create_pool():
     p = moose.Pool(f"{container}/{name}")
     create_info(p.path, float(body.get("x", 0)), float(body.get("y", 0)))
     result = describe_pool(p.path)
-    result["parentId"] = container_parent_id(p.path, _current_model_path)
+    result["parentId"] = container_parent_id(p.path, g.session["model_path"])
     return jsonify(result)
 
 
 @app.post("/api/create_reac")
 def create_reac():
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
     parent_id = body.get("parentId")
@@ -1465,13 +1483,13 @@ def create_reac():
     r.Kf, r.Kb = 0.1, 0.1
     create_info(r.path, float(body.get("x", 0)), float(body.get("y", 0)))
     result = describe_reac(r.path)
-    result["parentId"] = container_parent_id(r.path, _current_model_path)
+    result["parentId"] = container_parent_id(r.path, g.session["model_path"])
     return jsonify(result)
 
 
 @app.post("/api/create_group")
 def create_group():
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
     parent_id = body.get("parentId")
@@ -1489,7 +1507,7 @@ def create_group():
         height=float(body.get("height", 3.0)),
     )
     result = describe_group(g.path)
-    result["parentId"] = container_parent_id(g.path, _current_model_path)
+    result["parentId"] = container_parent_id(g.path, g.session["model_path"])
     return jsonify(result)
 
 
@@ -1498,11 +1516,11 @@ def create_compartment():
     """Compartments never nest (parentId is always ignored/absent) -- always
     created directly under the model root, alongside the default 'kinetics'
     compartment every model already has."""
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
-    name = _unique_name(_current_model_path, body.get("name") or "compartment")
-    c = moose.CubeMesh(f"{_current_model_path}/{name}")
+    name = _unique_name(g.session["model_path"], body.get("name") or "compartment")
+    c = moose.CubeMesh(f"{g.session["model_path"]}/{name}")
     c.volume = float(body.get("volume", 1.6667e-21))
     create_info(
         c.path,
@@ -1523,7 +1541,7 @@ def create_enz():
     explicit parent rather than being addable via the generic add_edge flow."""
     body = request.json or {}
     parent_id = body.get("parentPoolId")
-    if _current_model_path is None or not parent_id or not parent_id.startswith(_current_model_path):
+    if g.session["model_path"] is None or not parent_id or not parent_id.startswith(g.session["model_path"]):
         return jsonify({"error": "invalid or missing parent pool"}), 400
     if not moose.exists(parent_id):
         return jsonify({"error": f"parent pool not found: {parent_id}"}), 404
@@ -1554,7 +1572,7 @@ def create_concchan():
     creation time -- a single drop can only designate one pool."""
     body = request.json or {}
     parent_id = body.get("parentPoolId")
-    if _current_model_path is None or not parent_id or not parent_id.startswith(_current_model_path):
+    if g.session["model_path"] is None or not parent_id or not parent_id.startswith(g.session["model_path"]):
         return jsonify({"error": "invalid or missing parent pool"}), 400
     if not moose.exists(parent_id):
         return jsonify({"error": f"parent pool not found: {parent_id}"}), 404
@@ -1670,7 +1688,7 @@ def create_stim():
     exactly the same group/compartment in the diagram a sibling would have."""
     body = request.json or {}
     target_id = body.get("targetId")
-    if _current_model_path is None or not target_id or not target_id.startswith(_current_model_path):
+    if g.session["model_path"] is None or not target_id or not target_id.startswith(g.session["model_path"]):
         return jsonify({"error": "invalid or missing target pool"}), 400
     if not moose.exists(target_id):
         return jsonify({"error": f"target pool not found: {target_id}"}), 404
@@ -1704,7 +1722,7 @@ def _create_target_pool(body):
     already does; factored out once here rather than copied a second and
     third time."""
     target_id = body.get("targetId")
-    if _current_model_path is None or not target_id or not target_id.startswith(_current_model_path):
+    if g.session["model_path"] is None or not target_id or not target_id.startswith(g.session["model_path"]):
         return None, (jsonify({"error": "invalid or missing target pool"}), 400)
     if not moose.exists(target_id):
         return None, (jsonify({"error": f"target pool not found: {target_id}"}), 404)
@@ -1808,7 +1826,7 @@ def update_stim():
     body = request.json or {}
     node_id = body.get("id")
     fields = dict(body.get("fields", {}))
-    if _current_model_path is None or not node_id or not node_id.startswith(_current_model_path):
+    if g.session["model_path"] is None or not node_id or not node_id.startswith(g.session["model_path"]):
         return jsonify({"error": "invalid or stale node id"}), 400
     if not moose.exists(node_id):
         return jsonify({"error": f"node not found: {node_id}"}), 404
@@ -1879,7 +1897,7 @@ def update_stim():
 def delete_node():
     body = request.json or {}
     node_id = body.get("id")
-    if _current_model_path is None or not node_id or not node_id.startswith(_current_model_path):
+    if g.session["model_path"] is None or not node_id or not node_id.startswith(g.session["model_path"]):
         return jsonify({"error": "invalid or stale node id"}), 400
     if not moose.exists(node_id):
         return jsonify({"error": f"node not found: {node_id}"}), 404
@@ -1893,7 +1911,7 @@ def delete_node():
 def run_start():
     """Runs the simulation to completion and returns the full time course in
     one response -- synchronous for now, no live/incremental streaming."""
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
     try:
@@ -1907,16 +1925,16 @@ def run_start():
     if solver not in ("lsoda", "gssa"):
         return jsonify({"error": f"unknown solver: {solver}"}), 400
 
-    result = run_simulation(_current_model_path, runtime, plot_dt, stochastic=(solver == "gssa"))
+    result = run_simulation(g.session["model_path"], runtime, plot_dt, stochastic=(solver == "gssa"))
     return jsonify(result)
 
 
 @app.post("/api/run/reset")
 def run_reset():
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     moose.reinit()
-    return jsonify(build_graph(_current_model_path))
+    return jsonify(build_graph(g.session["model_path"]))
 
 
 @app.get("/api/dose_response/decades")
@@ -1926,22 +1944,20 @@ def dose_response_decades():
 
 # A single dose-response run in progress, one HTTP request per dose level
 # (see /step) rather than one all-in-one blocking request -- lets the
-# frontend show progress and halt between levels. Global/single-session,
-# matching _current_model_path's own single-active-model design.
-_dose_session = None
+# frontend show progress and halt between levels. Kept in g.session
+# alongside model_path (see _sessions above), one run per tab/window.
 
 
 @app.post("/api/dose_response/start")
 def dose_response_start():
-    global _dose_session
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
     input_id = body.get("inputId")
     output_id = body.get("outputId")
     if (
         not input_id or not output_id
-        or not input_id.startswith(_current_model_path) or not output_id.startswith(_current_model_path)
+        or not input_id.startswith(g.session["model_path"]) or not output_id.startswith(g.session["model_path"])
         or not moose.exists(input_id) or not moose.exists(output_id)
     ):
         return jsonify({"error": "pick both a variable pool and a monitored pool"}), 400
@@ -1962,8 +1978,8 @@ def dose_response_start():
     if body.get("decreasing"):
         concs = list(reversed(concs))
 
-    _dose_session = start_dose_response(
-        _current_model_path, input_id, output_id, concs, runtime,
+    g.session["dose_session"] = start_dose_response(
+        g.session["model_path"], input_id, output_id, concs, runtime,
         bool(body.get("buffered")), bool(body.get("resetEachLevel")),
     )
     return jsonify({"total": len(concs)})
@@ -1971,27 +1987,26 @@ def dose_response_start():
 
 @app.post("/api/dose_response/step")
 def dose_response_step():
-    global _dose_session
-    if _dose_session is None:
+    dose_session = g.session["dose_session"]
+    if dose_session is None:
         return jsonify({"error": "no dose-response run in progress"}), 400
-    result = step_dose_response(_dose_session)
+    result = step_dose_response(dose_session)
     if result is None:
-        finish_dose_response(_dose_session)
-        _dose_session = None
+        finish_dose_response(dose_session)
+        g.session["dose_session"] = None
         return jsonify({"done": True})
-    done = _dose_session["index"] >= len(_dose_session["concs"])
+    done = dose_session["index"] >= len(dose_session["concs"])
     if done:
-        finish_dose_response(_dose_session)
-        _dose_session = None
+        finish_dose_response(dose_session)
+        g.session["dose_session"] = None
     return jsonify({"result": result, "done": done})
 
 
 @app.post("/api/dose_response/halt")
 def dose_response_halt():
-    global _dose_session
-    if _dose_session is not None:
-        finish_dose_response(_dose_session)
-        _dose_session = None
+    if g.session["dose_session"] is not None:
+        finish_dose_response(g.session["dose_session"])
+        g.session["dose_session"] = None
     return jsonify({"ok": True})
 
 
@@ -2002,7 +2017,7 @@ def findsim_parse():
     its Stimuli/Readouts entities against the currently loaded model's
     pools by exact name/alias, so the frontend can show a summary and let
     the user fill in any unmatched entity from a dropdown before running."""
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     content = (request.json or {}).get("content")
     if not content:
@@ -2013,7 +2028,7 @@ def findsim_parse():
         return jsonify({"error": f"not valid JSON: {e}"}), 400
     try:
         parsed = parse_findsim_spec(spec)
-        matched, pool_options = resolve_entities(parsed, _current_model_path)
+        matched, pool_options = resolve_entities(parsed, g.session["model_path"])
     except FindSimError as e:
         return jsonify({"error": str(e)}), 400
     return jsonify({
@@ -2035,14 +2050,14 @@ def findsim_run():
     """Runs a previously-parsed FindSim spec (re-sent verbatim, along with
     the entity->pool mapping the frontend collected/confirmed) against the
     currently loaded model."""
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
     spec = body.get("spec")
     entity_map = body.get("entityMap") or {}
     try:
         parsed = parse_findsim_spec(spec)
-        result = run_findsim(_current_model_path, parsed, entity_map)
+        result = run_findsim(g.session["model_path"], parsed, entity_map)
     except FindSimError as e:
         return jsonify({"error": str(e)}), 400
     return jsonify(result)
@@ -2050,7 +2065,7 @@ def findsim_run():
 
 @app.post("/api/save_sbml")
 def save_sbml():
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
     notes = body.get("notes", "") if request.is_json else ""
@@ -2073,7 +2088,7 @@ def save_sbml():
     created = body.get("created", "")
     sx = body.get("sx")
     scale_icons = body.get("scaleIcons")
-    stim_snapshot = _snapshot_stims(_current_model_path)
+    stim_snapshot = _snapshot_stims(g.session["model_path"])
 
     # Both custom model-level annotations have to go in through a SINGLE
     # setAnnotation call -- it replaces the model's whole annotation block
@@ -2118,7 +2133,7 @@ def save_sbml():
     fd, path = tempfile.mkstemp(suffix=".xml")
     os.close(fd)
     moose.writeSBML(
-        _current_model_path, path,
+        g.session["model_path"], path,
         notes=_wrap_notes(notes) if notes else None,
         extra_annotation=f'<kkit:info xmlns:kkit="{_KKIT_NS}">{annotation}</kkit:info>' if annotation else None,
         # Standard SBML ModelHistory, alongside (not instead of) the
@@ -2133,9 +2148,9 @@ def save_sbml():
         content = f.read()
     os.remove(path)
     content = _fix_missing_reaction_group_memberships(content)
-    content = _inject_plot_annotations(content, _current_model_path, plots)
-    content = _inject_stim_annotations(content, _current_model_path, stim_snapshot)
-    content = _inject_collapsed_annotations(content, _current_model_path, collapsed)
+    content = _inject_plot_annotations(content, g.session["model_path"], plots)
+    content = _inject_stim_annotations(content, g.session["model_path"], stim_snapshot)
+    content = _inject_collapsed_annotations(content, g.session["model_path"], collapsed)
     return jsonify({"sbml": content})
 
 
@@ -2223,32 +2238,32 @@ def load_sbml():
 
 @app.get("/api/tools/model_size")
 def tools_model_size():
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
-    return jsonify(model_size(_current_model_path))
+    return jsonify(model_size(g.session["model_path"]))
 
 
 @app.post("/api/tools/find_dt")
 def tools_find_dt():
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
     try:
         err = float(body.get("err", 0.01))
     except (TypeError, ValueError):
         return jsonify({"error": "err must be a number"}), 400
-    return jsonify(find_dt(_current_model_path, err))
+    return jsonify(find_dt(g.session["model_path"], err))
 
 
 @app.post("/api/tools/compare_groups")
 def tools_compare_groups():
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
     root_a, root_b = body.get("rootA"), body.get("rootB")
     if (
         not root_a or not root_b
-        or not root_a.startswith(_current_model_path) or not root_b.startswith(_current_model_path)
+        or not root_a.startswith(g.session["model_path"]) or not root_b.startswith(g.session["model_path"])
         or not moose.exists(root_a) or not moose.exists(root_b)
     ):
         return jsonify({"error": "invalid comparison groups"}), 400
@@ -2263,15 +2278,15 @@ def tools_compare_file():
     done, mirroring the original xcomparemodel.g's "compare against a
     file" mode without needing Genesis's own re-entrant-parsing
     workaround."""
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
     content = body.get("content")
     filetype = body.get("fileType")
-    root_a = body.get("rootA") or _current_model_path
+    root_a = body.get("rootA") or g.session["model_path"]
     if not content:
         return jsonify({"error": "no file content provided"}), 400
-    if not root_a.startswith(_current_model_path) or not moose.exists(root_a):
+    if not root_a.startswith(g.session["model_path"]) or not moose.exists(root_a):
         return jsonify({"error": "invalid comparison root"}), 400
 
     side_path = f"/__compare_side_{next(_path_counter)}"
@@ -2307,12 +2322,12 @@ def tools_compare_file():
 
 @app.post("/api/tools/report")
 def tools_report():
-    if _current_model_path is None or not moose.exists(_current_model_path):
+    if g.session["model_path"] is None or not moose.exists(g.session["model_path"]):
         return jsonify({"error": "no model loaded"}), 400
     body = request.json or {}
     fmt = body.get("format", "markdown")
     try:
-        content = render_report(_current_model_path, fmt)
+        content = render_report(g.session["model_path"], fmt)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     return jsonify({"content": content})

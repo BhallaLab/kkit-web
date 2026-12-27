@@ -35,7 +35,7 @@ import {
   DEFAULT_LENGTH_UNIT,
 } from './unitConversions';
 
-const API_BASE = `http://${window.location.hostname}:5001`;
+import { apiFetch } from './api';
 
 // px per kkit layout unit -- no single fixed value works across models,
 // since different .g files use wildly different native coordinate spacing
@@ -184,7 +184,7 @@ function persistFlips(flipMap, rawById) {
   Object.entries(flipMap).forEach(([id, flipped]) => {
     const endpoint = rawById[id] && EDITABLE_ENDPOINTS[rawById[id].type];
     if (!endpoint) return;
-    fetch(`${API_BASE}${endpoint}`, {
+    apiFetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, fields: { flipped } }),
@@ -1779,7 +1779,7 @@ export default function App() {
   useEffect(() => {
     if (didInit.current) return;
     didInit.current = true;
-    fetch(`${API_BASE}/api/new_model`, { method: 'POST' })
+    apiFetch('/api/new_model', { method: 'POST' })
       .then((r) => r.json())
       .then(handleGraphResult)
       .catch((err) => setStatus(`error: ${err}`));
@@ -2148,7 +2148,7 @@ export default function App() {
           return;
         }
         if (!confirmContainerDelete(node, flowGraph.nodes)) return;
-        fetch(`${API_BASE}/api/delete_node`, {
+        apiFetch('/api/delete_node', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: node.id }),
@@ -2231,7 +2231,7 @@ export default function App() {
         // cascades onto when it's deleted -- a full graph re-fetch (rather
         // than just filtering this one id out of local state) is what keeps
         // those removed on screen too.
-        fetch(`${API_BASE}/api/delete_node`, {
+        apiFetch('/api/delete_node', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: node.id }),
@@ -2262,7 +2262,7 @@ export default function App() {
       // could otherwise "contain" the very point it just moved to).
       const newParentId = findContainerAt(x, y, flowGraph.nodes.filter((n) => n.id !== node.id), sx);
       if (newParentId && newParentId !== dragInfo.parentId) {
-        fetch(`${API_BASE}/api/update_position`, {
+        apiFetch('/api/update_position', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: node.id, x, y, newParentId }),
@@ -2378,12 +2378,12 @@ export default function App() {
       const draggedNewPos = toFlowPosition(finalX, finalY, node.parentId);
       const targetNewPos = toFlowPosition(targetFinalX, targetFinalY, node.parentId);
       Promise.all([
-        fetch(`${API_BASE}/api/update_position`, {
+        apiFetch('/api/update_position', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: node.id, x: finalX, y: finalY }),
         }).then((r) => r.json()),
-        fetch(`${API_BASE}/api/update_position`, {
+        apiFetch('/api/update_position', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           // Swapped by centre, each accounting for its own real size --
@@ -2442,7 +2442,7 @@ export default function App() {
 
     Promise.all(
       [{ id: node.id, x: finalX, y: finalY }, ...cascadeUpdates].map((u) =>
-        fetch(`${API_BASE}/api/update_position`, {
+        apiFetch('/api/update_position', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(u),
@@ -2682,7 +2682,7 @@ export default function App() {
         }),
       }));
 
-      fetch(`${API_BASE}/api/update_position`, {
+      apiFetch('/api/update_position', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: nodeId, x, y, width, height }),
@@ -2823,7 +2823,7 @@ export default function App() {
 
       Promise.all(
         placements.map(({ child, x, y }) =>
-          fetch(`${API_BASE}/api/update_position`, {
+          apiFetch('/api/update_position', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: child.id, x, y }),
@@ -2865,7 +2865,7 @@ export default function App() {
           const { cellPitch: finalCellPitch, rowPitch: finalRowPitch } = derivePitches(cellUnit);
           const width = Math.ceil((Math.max(...rightEdges) - Math.min(...leftEdges)) / finalCellPitch) * finalCellPitch;
           const height = Math.ceil((Math.max(...topEdges) - Math.min(...bottomEdges)) / finalRowPitch) * finalRowPitch;
-          return fetch(`${API_BASE}/api/update_position`, {
+          return apiFetch('/api/update_position', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: groupId, x: groupBox.x, y: groupBox.y, width, height }),
@@ -2989,7 +2989,7 @@ export default function App() {
 
       Promise.all(
         placements.map(({ child, x, y }) =>
-          fetch(`${API_BASE}/api/update_position`, {
+          apiFetch('/api/update_position', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: child.id, x, y }),
@@ -3021,7 +3021,7 @@ export default function App() {
           const { cellPitch: finalCellPitch, rowPitch: finalRowPitch } = derivePitches(cellUnit);
           const width = Math.ceil((Math.max(...rightEdges) - Math.min(...leftEdges)) / finalCellPitch) * finalCellPitch;
           const height = Math.ceil((Math.max(...topEdges) - Math.min(...bottomEdges)) / finalRowPitch) * finalRowPitch;
-          return fetch(`${API_BASE}/api/update_position`, {
+          return apiFetch('/api/update_position', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: groupId, x: groupBox.x, y: groupBox.y, width, height }),
@@ -3073,7 +3073,7 @@ export default function App() {
     if (!autoLayoutUndoSnapshot) return;
     Promise.all(
       autoLayoutUndoSnapshot.nodes.map((n) =>
-        fetch(`${API_BASE}/api/update_position`, {
+        apiFetch('/api/update_position', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(
@@ -3186,7 +3186,7 @@ export default function App() {
         positionUpdates
           .filter((u) => !resizedIds.has(u.id))
           .map((u) =>
-            fetch(`${API_BASE}/api/update_position`, {
+            apiFetch('/api/update_position', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ id: u.id, x: u.x, y: u.y }),
@@ -3198,7 +3198,7 @@ export default function App() {
           if (failed) throw new Error(failed.error);
           return Promise.all(
             resizeUpdates.map((u) =>
-              fetch(`${API_BASE}/api/update_position`, {
+              apiFetch('/api/update_position', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(u),
@@ -3348,7 +3348,7 @@ export default function App() {
         positionUpdates
           .filter((u) => !resizedIds.has(u.id))
           .map((u) =>
-            fetch(`${API_BASE}/api/update_position`, {
+            apiFetch('/api/update_position', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ id: u.id, x: u.x, y: u.y }),
@@ -3360,7 +3360,7 @@ export default function App() {
           if (failed) throw new Error(failed.error);
           return Promise.all(
             resizeUpdates.map((u) =>
-              fetch(`${API_BASE}/api/update_position`, {
+              apiFetch('/api/update_position', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(u),
@@ -3468,7 +3468,7 @@ export default function App() {
       // a user-authored one alone (a 'genfunc' node) -- see its own
       // comment; moose itself can't tell the two apart at connect time.
       const kind = edgeType === 'funcInput' ? (nodeTypeById[conn.target] === 'genfunc' ? 'general' : 'sum') : undefined;
-      fetch(`${API_BASE}/api/add_edge`, {
+      apiFetch('/api/add_edge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ from: conn.source, to: conn.target, type: edgeType, kind }),
@@ -3537,7 +3537,7 @@ export default function App() {
               ? 'general'
               : 'sum'
             : undefined;
-        fetch(`${API_BASE}/api/remove_edge`, {
+        apiFetch('/api/remove_edge', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ from: edge.source, to: edge.target, type: edge.data.type, kind }),
@@ -3601,7 +3601,7 @@ export default function App() {
       // baked in at creation time, so editing later always checks
       // against whatever duration is actually configured now.
       if (node.data.type === 'stim' || node.data.type === 'func') body.runtime = parseFloat(runtime) || 1;
-      fetch(`${API_BASE}${endpoint}`, {
+      apiFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -3711,7 +3711,7 @@ export default function App() {
     // (see onAutoLayoutRecursive/onAutoLayoutRecursiveFlow) need to know
     // once the refreshed graph has actually landed in state before doing
     // anything that depends on it.
-    return fetch(`${API_BASE}/api/graph`)
+    return apiFetch('/api/graph')
       .then((r) => r.json())
       .then((graph) => {
         if (graph.error) {
@@ -3804,7 +3804,7 @@ export default function App() {
       const node = flowGraph.nodes.find((n) => n.id === nodeId);
       const endpoint = node && EDITABLE_ENDPOINTS[node.data.type];
       if (endpoint) {
-        fetch(`${API_BASE}${endpoint}`, {
+        apiFetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: nodeId, fields: { flipped } }),
@@ -3831,7 +3831,7 @@ export default function App() {
       const node = flowGraph.nodes.find((n) => n.id === nodeId);
       const endpoint = node && EDITABLE_ENDPOINTS[node.data.type];
       if (endpoint) {
-        fetch(`${API_BASE}${endpoint}`, {
+        apiFetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: nodeId, fields: { parentSide } }),
@@ -3928,7 +3928,7 @@ export default function App() {
       setLayoutRunning(true);
       Promise.all(
         updates.map((u) =>
-          fetch(`${API_BASE}/api/update_position`, {
+          apiFetch('/api/update_position', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: u.id, x: u.x, y: u.y }),
@@ -4011,7 +4011,7 @@ export default function App() {
   const handleAddPool = useCallback(
     (x, y, parentId) => {
       const n = ++creationCounter.current;
-      fetch(`${API_BASE}/api/create_pool`, {
+      apiFetch('/api/create_pool', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: `pool${n}`, x: x ?? n * 1.5, y: y ?? -2, parentId }),
@@ -4038,7 +4038,7 @@ export default function App() {
   const handleAddReac = useCallback(
     (x, y, parentId) => {
       const n = ++creationCounter.current;
-      fetch(`${API_BASE}/api/create_reac`, {
+      apiFetch('/api/create_reac', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: `reac${n}`, x: x ?? n * 1.5, y: y ?? -3, parentId }),
@@ -4068,7 +4068,7 @@ export default function App() {
   const handleAddGroup = useCallback(
     (x, y, parentId) => {
       const n = ++creationCounter.current;
-      fetch(`${API_BASE}/api/create_group`, {
+      apiFetch('/api/create_group', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: `group${n}`, x, y, parentId }),
@@ -4092,7 +4092,7 @@ export default function App() {
   const handleAddCompartment = useCallback(
     (x, y) => {
       const n = ++creationCounter.current;
-      fetch(`${API_BASE}/api/create_compartment`, {
+      apiFetch('/api/create_compartment', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: `compartment${n}`, x, y }),
@@ -4123,7 +4123,7 @@ export default function App() {
       const n = ++creationCounter.current;
       const x = poolNode.data.x;
       const y = poolNode.data.y + (2 * POOL_HEIGHT_PX) / scale;
-      fetch(`${API_BASE}/api/create_enz`, {
+      apiFetch('/api/create_enz', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ parentPoolId: poolNode.id, name: `enz${n}`, x, y }),
@@ -4160,7 +4160,7 @@ export default function App() {
       const n = ++creationCounter.current;
       const x = poolNode.data.x;
       const y = poolNode.data.y + (2 * POOL_HEIGHT_PX) / scale;
-      fetch(`${API_BASE}/api/create_concchan`, {
+      apiFetch('/api/create_concchan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ parentPoolId: poolNode.id, name: `pore${n}`, x, y }),
@@ -4191,7 +4191,7 @@ export default function App() {
       const n = ++creationCounter.current;
       const x = poolNode.data.x;
       const y = poolNode.data.y + (2 * POOL_HEIGHT_PX) / scale;
-      fetch(`${API_BASE}/api/create_stim`, {
+      apiFetch('/api/create_stim', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -4231,7 +4231,7 @@ export default function App() {
       const n = ++creationCounter.current;
       const x = poolNode.data.x;
       const y = poolNode.data.y + (2 * POOL_HEIGHT_PX) / scale;
-      fetch(`${API_BASE}/api/create_sumfunc`, {
+      apiFetch('/api/create_sumfunc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ targetId: poolNode.id, name: `sum${n}`, x, y }),
@@ -4262,7 +4262,7 @@ export default function App() {
       const n = ++creationCounter.current;
       const x = poolNode.data.x;
       const y = poolNode.data.y + (2 * POOL_HEIGHT_PX) / scale;
-      fetch(`${API_BASE}/api/create_genfunc`, {
+      apiFetch('/api/create_genfunc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ targetId: poolNode.id, numInputs: 2, name: `func${n}`, x, y }),
@@ -4465,7 +4465,7 @@ export default function App() {
   const handleStartRun = useCallback((runtime, plotDt) => {
     setIsRunning(true);
     setRunError(null);
-    fetch(`${API_BASE}/api/run/start`, {
+    apiFetch('/api/run/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ runtime, plotDt, solver: solverMethod }),
@@ -4491,7 +4491,7 @@ export default function App() {
   }, [solverMethod, overlayPlots, plotData]);
 
   const handleResetRun = useCallback(() => {
-    fetch(`${API_BASE}/api/run/reset`, { method: 'POST' })
+    apiFetch('/api/run/reset', { method: 'POST' })
       .then((r) => r.json())
       .then((graph) => {
         if (graph.error) {
@@ -4577,7 +4577,7 @@ export default function App() {
         setDoseRunning(false);
         return;
       }
-      fetch(`${API_BASE}/api/dose_response/step`, { method: 'POST' })
+      apiFetch('/api/dose_response/step', { method: 'POST' })
         .then((r) => r.json())
         .then((step) => {
           if (step.error) {
@@ -4600,7 +4600,7 @@ export default function App() {
         });
     };
 
-    fetch(`${API_BASE}/api/dose_response/start`, {
+    apiFetch('/api/dose_response/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -4633,7 +4633,7 @@ export default function App() {
   const handleDoseHalt = useCallback(() => {
     doseHaltRef.current = true;
     setDoseRunning(false);
-    fetch(`${API_BASE}/api/dose_response/halt`, { method: 'POST' }).catch(() => {});
+    apiFetch('/api/dose_response/halt', { method: 'POST' }).catch(() => {});
   }, []);
 
   // Reads the uploaded .json, parses+auto-matches it against the current
@@ -4645,7 +4645,7 @@ export default function App() {
     setFindSimResult(null);
     const reader = new FileReader();
     reader.onload = () => {
-      fetch(`${API_BASE}/api/findsim/parse`, {
+      apiFetch('/api/findsim/parse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: reader.result }),
@@ -4685,7 +4685,7 @@ export default function App() {
     setFindSimError(null);
     setFindSimRunning(true);
     setDisplayTab(1);
-    fetch(`${API_BASE}/api/findsim/run`, {
+    apiFetch('/api/findsim/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

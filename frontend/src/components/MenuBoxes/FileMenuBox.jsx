@@ -14,7 +14,7 @@ import {
 } from '@mui/material';
 import { MUTED_BUTTON_SX, COMPACT_FIELD_SX } from '../../menuStyle';
 
-const API_BASE = `http://${window.location.hostname}:5001`;
+import { apiFetch } from '../../api';
 
 // A real, saveable choice always overwrites this -- but until then, it
 // reads unambiguously as "we don't actually know," rather than silently
@@ -126,7 +126,7 @@ export default function FileMenuBox({
     setFileName(withXmlExtension(file.name.replace(/\.g$/i, '')));
     const reader = new FileReader();
     reader.onload = () => {
-      fetch(`${API_BASE}/api/upload_gfile`, {
+      apiFetch('/api/upload_gfile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: reader.result }),
@@ -166,7 +166,7 @@ export default function FileMenuBox({
     // that already has one keeps it unchanged on every later save (see
     // handleLoadSbmlFile's own setCreated).
     const createdIso = created || nowIso;
-    const res = await fetch(`${API_BASE}/api/save_sbml`, {
+    const res = await apiFetch('/api/save_sbml', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -225,7 +225,7 @@ export default function FileMenuBox({
     setFileName(file.name);
     const reader = new FileReader();
     reader.onload = () => {
-      fetch(`${API_BASE}/api/load_sbml`, {
+      apiFetch('/api/load_sbml', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sbml: reader.result }),
