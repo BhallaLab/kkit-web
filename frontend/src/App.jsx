@@ -1027,8 +1027,11 @@ function assignAbsolutePositions(containerId, originX, originY, rawById, localLa
 }
 
 // Shared by the initial/full load path and refreshGraph -- `preserve` lets
-// the latter carry forward frontend-only state (flipped/color/plotWindow)
-// that has no backend representation, keyed by node id; the former just
+// the latter carry forward this session's own not-yet-(re)saved state
+// (flipped/color/plotWindow -- color/plotWindow genuinely have no backend
+// representation; flipped/parentSide do now, see moose_graph._info, but a
+// refreshGraph still runs between edits, before a Save, so there's often
+// nothing saved yet to read back), keyed by node id; the former just
 // passes empty maps so everything gets freshly computed defaults.
 function buildFlowNodes(graph, scale, cellUnit, preserve = {}) {
   const flips = computeInitialFlips(graph);
@@ -1120,10 +1123,21 @@ function buildFlowNodes(graph, scale, cellUnit, preserve = {}) {
       zIndex: Math.round(-relY * scale),
     };
     if (n.type === 'pool' || n.type === 'reac' || n.type === 'enz' || n.type === 'concchan' || n.type === 'func' || n.type === 'genfunc') {
-      node.data.flipped = preserve.flipped?.[n.id] ?? flips[n.id] ?? false;
+      // n.flipped now comes from the backend's own Annotator field (see
+      // moose_graph._info) -- but its default (false) is indistinguishable
+      // from "a user explicitly un-flipped this," so only a *true* value
+      // is trusted outright (nobody's heuristic guess matters once a real
+      // flip is on record); a false/absent value still falls back to
+      // computeInitialFlips' own position-based guess, same as before this
+      // was ever persisted. preserve.flipped (this session's own prior
+      // toggle, not yet reloaded from the backend) wins over both.
+      node.data.flipped = preserve.flipped?.[n.id] ?? (n.flipped || flips[n.id]) ?? false;
     }
     if (n.type === 'enz' || n.type === 'concchan') {
-      node.data.parentSide = preserve.parentSide?.[n.id] ?? parentSides[n.id] ?? 'bottom';
+      // parentSide has a clean, unambiguous "unset" sentinel (empty
+      // string, never a real 'top'/'bottom' value) -- unlike flipped
+      // above, so the stored value is trusted whenever present at all.
+      node.data.parentSide = preserve.parentSide?.[n.id] ?? (n.parentSide || parentSides[n.id]) ?? 'bottom';
     }
     if (n.type === 'pool') {
       // Preserved session state wins (a user's own toggle shouldn't be
@@ -3516,22 +3530,8 @@ export default function App() {
   const onSaveNode = useCallback(
     (nodeId, fields) => {
       const node = flowGraph.nodes.find((n) => n.id === nodeId);
-      // `flipped` is frontend-only (not tracked by the backend/MOOSE), so
-      // it's stripped before the request and reattached from what was
-      // submitted -- otherwise the backend's response (which doesn't know
-      // about it) would wipe it out when merged into node data. Defaults to
-      // the node's own current value when the caller didn't include it at
-      // all -- true for the live per-field saves (color on click, name on
-      // blur) that don't go through the full Properties form, which would
-      // otherwise blank out an existing flip on every such save.
-      // parentSide (like flipped) is frontend-only -- same reasoning,
-      // same treatment, so a Save (or the dirty-field-flush this panel's
-      // own unmount effect triggers whenever ANY field, including this
-      // one, is touched) doesn't wipe out a manual vertical-flip toggle
-      // the moment it's set.
-      const { flipped = node.data.flipped, parentSide = node.data.parentSide, ...backendFields } = fields;
       const endpoint = EDITABLE_ENDPOINTS[node.data.type];
-      const body = { id: nodeId, fields: backendFields };
+      const body = { id: nodeId, fields };
       // A Stimulus's (or summation Function's -- same underlying MOOSE
       // Function, same expr field) Save is gated on a negative-value
       // check run against the Run panel's *current* runtime (see
@@ -3591,8 +3591,15 @@ export default function App() {
           // default), which would otherwise silently clobber the color
           // actually on screen. Only trust the response's color when this
           // save explicitly included it.
-          const color = 'color' in backendFields ? updated.color : node.data.color;
-          // plotWindow (like flipped/color) is frontend-only -- the
+          const color = 'color' in fields ? updated.color : node.data.color;
+          // flipped/parentSide are backend-tracked now (Annotator fields,
+          // see moose_graph._info) -- same "only trust the response when
+          // this save actually touched it" reasoning as color just above,
+          // so a save that isn't about orientation (a rename, say) doesn't
+          // get clobbered by some other stale value.
+          const flipped = 'flipped' in fields ? updated.flipped : node.data.flipped;
+          const parentSide = 'parentSide' in fields ? updated.parentSide : node.data.parentSide;
+          // plotWindow (like color) is frontend-only -- the
           // backend response never carries it, so it has to be carried
           // forward explicitly or a rename silently drops the pool's plot
           // tag.
@@ -3710,9 +3717,11 @@ export default function App() {
     setActiveMenu('Properties');
   }, [scale]);
 
-  // `flipped` is frontend-only (see onSaveNode), so it applies immediately
-  // on toggle rather than waiting for the properties panel's Save button --
-  // there's no backend round-trip for it to wait on.
+  // Applies immediately on toggle for live visual feedback, same as any
+  // other local state change -- the actual backend persistence (Annotator
+  // flipped field, see moose_graph._info) happens later, when the
+  // Properties panel's own Save button runs onSaveNode with this value
+  // already in its fields (PropertiesMenuBox's own fields.flipped).
   const onToggleFlip = useCallback((nodeId, flipped) => {
     setFlowGraph((g) => ({
       ...g,
@@ -3729,10 +3738,9 @@ export default function App() {
   // renders on -- `data.parentSide` (nodes.jsx's EnzNode/ConcChanNode)
   // otherwise only ever gets computeInitialParentSides' own one-time
   // automatic guess (see buildFlowNodes), with no way back once that
-  // guess is wrong for how the user actually wants it to read. Frontend-
-  // only, same as `flipped` itself -- not sent to the backend, just
-  // preserved by id across a refresh (see buildFlowNodes' own `preserve`
-  // handling).
+  // guess is wrong for how the user actually wants it to read. Applies
+  // immediately for live feedback, same as onToggleFlip -- persisted the
+  // same way, via the Properties panel's own Save (onSaveNode).
   const onToggleParentSide = useCallback((nodeId, parentSide) => {
     setFlowGraph((g) => ({
       ...g,
