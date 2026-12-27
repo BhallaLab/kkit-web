@@ -1098,7 +1098,17 @@ function buildFlowNodes(graph, scale, cellUnit, preserve = {}, useHeuristic = tr
   // otherwise use, keeping poolIndex's own assignment identical to before.
   const poolColorById = {};
   graph.nodes.forEach((n) => {
-    if (n.type === 'pool') poolColorById[n.id] = preserve.color?.[n.id] ?? RAINBOW_16[poolIndex++ % 16];
+    // A pool's own backend-stored color (see moose_graph._info/the SBML
+    // Layout/Render migration) is real now, not just a RAINBOW_16 display
+    // artifact -- trusted here the same way preserve.color already was,
+    // ahead of the auto-rainbow fallback, so an explicit Properties-panel
+    // color Save actually survives a reload instead of being silently
+    // reassigned by index on the very next load (confirmed directly: this
+    // unconditionally ignored n.color before, the same class of bug
+    // flipped/parentSide had before those were wired through). Only a
+    // pool that's never had a real color stored falls through to the
+    // auto-rainbow assignment, same as before.
+    if (n.type === 'pool') poolColorById[n.id] = preserve.color?.[n.id] ?? resolveGroupColor(n.color) ?? RAINBOW_16[poolIndex++ % 16];
   });
   const nodes = graph.nodes.map((n) => {
     const isContainer = CONTAINER_TYPES.includes(n.type);
