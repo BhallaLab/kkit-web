@@ -3717,21 +3717,40 @@ export default function App() {
     setActiveMenu('Properties');
   }, [scale]);
 
-  // Applies immediately on toggle for live visual feedback, same as any
-  // other local state change -- the actual backend persistence (Annotator
-  // flipped field, see moose_graph._info) happens later, when the
-  // Properties panel's own Save button runs onSaveNode with this value
-  // already in its fields (PropertiesMenuBox's own fields.flipped).
-  const onToggleFlip = useCallback((nodeId, flipped) => {
-    setFlowGraph((g) => ({
-      ...g,
-      // A manual flip toggle counts as "manually oriented" -- see
-      // data.locked's own comment -- so auto-layout's own flip pass
-      // (computeFlipUpdates) leaves this node's orientation alone from
-      // here on, the same way a manual drag protects its position.
-      nodes: g.nodes.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, flipped, locked: true } } : n)),
-    }));
-  }, []);
+  // Applies immediately on toggle for live visual feedback, and persists
+  // right away too -- a save/reload round trip showed this was NOT
+  // reliably happening when persistence was left to whatever later
+  // Properties-panel Save the user might or might not also do on this
+  // same node (the original design here): a user flipping many nodes via
+  // this quick on-canvas toggle, without separately opening Properties
+  // and hitting Save on each one, saw only some of them actually survive
+  // a save/reload, which read as "random." Fire-and-forget, same as
+  // onNodeDragStop's own /api/update_position call -- a failure here
+  // just means this one flip doesn't stick, not worth blocking the UI
+  // over; the Properties panel's own Save still re-sends it as part of
+  // every other field already.
+  const onToggleFlip = useCallback(
+    (nodeId, flipped) => {
+      setFlowGraph((g) => ({
+        ...g,
+        // A manual flip toggle counts as "manually oriented" -- see
+        // data.locked's own comment -- so auto-layout's own flip pass
+        // (computeFlipUpdates) leaves this node's orientation alone from
+        // here on, the same way a manual drag protects its position.
+        nodes: g.nodes.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, flipped, locked: true } } : n)),
+      }));
+      const node = flowGraph.nodes.find((n) => n.id === nodeId);
+      const endpoint = node && EDITABLE_ENDPOINTS[node.data.type];
+      if (endpoint) {
+        fetch(`${API_BASE}${endpoint}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: nodeId, fields: { flipped } }),
+        }).catch((err) => setStatus(`error: ${err}`));
+      }
+    },
+    [flowGraph.nodes]
+  );
 
   // The user's own later request: a manual override for which edge (top
   // or bottom) an enz/concchan's own structural parent-link handle
@@ -3739,14 +3758,26 @@ export default function App() {
   // otherwise only ever gets computeInitialParentSides' own one-time
   // automatic guess (see buildFlowNodes), with no way back once that
   // guess is wrong for how the user actually wants it to read. Applies
-  // immediately for live feedback, same as onToggleFlip -- persisted the
-  // same way, via the Properties panel's own Save (onSaveNode).
-  const onToggleParentSide = useCallback((nodeId, parentSide) => {
-    setFlowGraph((g) => ({
-      ...g,
-      nodes: g.nodes.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, parentSide, locked: true } } : n)),
-    }));
-  }, []);
+  // immediately and persists right away too -- same reasoning as
+  // onToggleFlip above.
+  const onToggleParentSide = useCallback(
+    (nodeId, parentSide) => {
+      setFlowGraph((g) => ({
+        ...g,
+        nodes: g.nodes.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, parentSide, locked: true } } : n)),
+      }));
+      const node = flowGraph.nodes.find((n) => n.id === nodeId);
+      const endpoint = node && EDITABLE_ENDPOINTS[node.data.type];
+      if (endpoint) {
+        fetch(`${API_BASE}${endpoint}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: nodeId, fields: { parentSide } }),
+        }).catch((err) => setStatus(`error: ${err}`));
+      }
+    },
+    [flowGraph.nodes]
+  );
 
   // Clears data.locked across a whole subtree (the container this was
   // invoked on, plus every descendant) -- the escape hatch for "no, I
